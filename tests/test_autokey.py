@@ -56,6 +56,13 @@ class TestFirstAuthorLastName:
     def test_accented_last_name(self) -> None:
         assert first_author_last_name("Garc{\\'i}a, Ana") == "Garcia"
 
+    def test_hyphenated_surname(self) -> None:
+        assert first_author_last_name("{Ballesteros-Paredes}, Javier") == "BallesterosParedes"
+
+    def test_apostrophe_surname(self) -> None:
+        assert first_author_last_name("{O'Dell}, C.~R. and {McCullough}, Peter") == "ODell"
+        assert first_author_last_name("{Abdurro'uf}") == "Abdurrouf"
+
     def test_unusable_name_becomes_empty(self) -> None:
         assert first_author_last_name("~") == ""
 

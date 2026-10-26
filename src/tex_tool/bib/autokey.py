@@ -135,7 +135,10 @@ def first_author_last_name(author_field: str) -> str:
     words = clean_latex(surname).split()
     while words and words[-1].lower() in COLLABORATION_WORDS:
         words.pop()
-    return "".join(word for word in words if word.isalnum())
+    # Hyphens and apostrophes stay part of the name ("Ballesteros-Paredes"
+    # -> "BallesterosParedes", "O'Dell" -> "ODell"); purely punctuation
+    # tokens vanish.
+    return "".join(re.sub(r"[^0-9A-Za-z]", "", word) for word in words)
 
 
 def significant_title_words(title: str) -> list[str]:
