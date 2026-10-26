@@ -53,6 +53,47 @@ tex-tool bib search "dark matter" --field title
 
 The SciX token comes from `--token` or the `SCIX_TOKEN` environment variable (generate one at <https://scixplorer.org/user/settings/token>; the same API serves ADS tokens at <https://ui.adsabs.harvard.edu/help/api/>). If the SciX base URL is unreachable, pass `--api-base https://api.adsabs.harvard.edu` — the wire API is identical.
 
+### BibTeX same-DOI dedupe
+
+- Modules: `tex_tool.bib.raw_entries` (raw-text entry scanner) and `tex_tool.bib.dedupe`
+- CLI: `tex-tool bib dedupe`
+
+Removes entries whose DOI duplicates an earlier entry's from one `.bib` file, in place — unlike `bib merge` the file is never re-serialized: only the removed entries' text blocks are cut, so formatting and comments elsewhere survive byte for byte. DOIs are compared normalized (case-insensitive, whitespace-stripped, `https://doi.org/`-style prefixes removed); the first entry of each group survives.
+
+#### CLI usage
+
+```bash
+# preview what would be removed, write nothing
+tex-tool bib dedupe refs.bib --dry-run
+
+# remove the later duplicate-DOI entries in place
+tex-tool bib dedupe refs.bib
+```
+
+### BibTeX key normalization
+
+- Modules: `tex_tool.bib.autokey` (key generation) and `tex_tool.bib.raw_entries` (raw-text entry scanner)
+- CLI: `tex-tool bib autokey`
+
+Renames every entry key in one `.bib` file to `{FirstAuthorLast}{Year}_{Keywords}`:
+
+- First author's last name from the `author` field — braces stripped, LaTeX accent commands folded to ASCII (`{Garc{\'i}a}` → `Garcia`), fully braced names like `{von der Marel}` kept whole, trailing Collaboration/Team/Group words dropped (`{Planck Collaboration}` → `Planck`).
+- Four-digit `year` (the `date` field is the fallback).
+- The first N significant title words (default 3) in PascalCase — stopwords, roman-numeral series numbers, single letters, and pure numbers skipped; hyphenated compounds split (`star-forming` → `StarForming`); acronyms keep their caps.
+
+Collisions resolve by extending the keywords (4th, 5th, ... word), then by a letter on the year (`Smith2020a_...`). Only the `@type{key,` heads are patched; keys already matching the convention are untouched, so the command is idempotent. Entries lacking author, year, or title words are skipped with a printed reason. Nothing is written on any key error (duplicate keys in the file, raw scan disagreeing with the parser).
+
+#### CLI usage
+
+```bash
+# preview the renames, write nothing
+tex-tool bib autokey refs.bib --dry-run
+
+# rename all keys in place, using the first 2 title words
+tex-tool bib autokey refs.bib --words 2
+```
+
+
 Options:
 
 - `--folder`: folder containing `.bib` files

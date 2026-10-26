@@ -2,6 +2,12 @@
 
 Notable changes, newest first.
 
+## 2026-10-26
+
+### Added
+- `tex-tool bib dedupe BIB_FILE [--dry-run]`: in-place same-DOI removal preserving all other bytes.
+- `tex-tool bib autokey BIB_FILE [--words N] [--dry-run]`: batch key normalization to `{FirstAuthorLast}{Year}_{Keywords}`.
+
 ## 2026-10-22
 
 ### Changed

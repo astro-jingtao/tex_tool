@@ -1,6 +1,6 @@
 ---
 name: tex-tool
-description: Use the tex-tool CLI for TeX, BibTeX, and LTeX chores — merge or dedupe .bib files, add BibTeX entries by SciX/ADS bibcode, rename or search entries, clean arXiv LaTeX, extract an arXiv-ready abstract, and manage LTeX dictionaries. Use when a task mentions .bib files, bibcodes, tex-tool commands, arxiv_latex_cleaner, LTeX dictionaries or settings, or preparing LaTeX for arXiv submission.
+description: Use the tex-tool CLI for TeX, BibTeX, and LTeX chores — merge or dedupe .bib files, add BibTeX entries by SciX/ADS bibcode, rename or search entries, normalize all entry keys to a Name-Year-Keywords convention, clean arXiv LaTeX, extract an arXiv-ready abstract, and manage LTeX dictionaries. Use when a task mentions .bib files, bibcodes, tex-tool commands, arxiv_latex_cleaner, LTeX dictionaries or settings, or preparing LaTeX for arXiv submission.
 ---
 
 # tex-tool CLI
@@ -22,6 +22,8 @@ To make this skill available to Claude Code on a machine, run `python -m tex_too
 | `tex-tool bib merge [-f FOLDER] [-o OUTPUT] [-r REPORT] [--remove-same-doi]` | Merge every `.bib` in FOLDER (default `files`) into OUTPUT (default `merged.bib`), dedupe by entry key, and write a report to REPORT (default `report.txt`). `--remove-same-doi` additionally drops entries that share a DOI. |
 | `tex-tool bib add BIB_FILE (--scix BIBCODE \| --file SOURCE.bib) [--rename NEW_KEY] [--token TOKEN] [--api-base URL]` | Append entries to BIB_FILE as raw BibTeX text — existing formatting and comments are preserved; the file is created when missing. `--rename` requires exactly one incoming entry. |
 | `tex-tool bib rename BIB_FILE OLD_KEY NEW_KEY` | Patch only the `@type{key,` header; every other byte of the file is untouched. |
+| `tex-tool bib dedupe BIB_FILE [--dry-run]` | Remove entries whose DOI duplicates an earlier entry's (case/prefix-normalized), in place, keeping the first of each group; only the removed entries' text blocks are cut, so formatting and comments elsewhere survive byte for byte. `--dry-run` prints the plan without writing. |
+| `tex-tool bib autokey BIB_FILE [--words N] [--dry-run]` | Rename every entry key in place to `{FirstAuthorLast}{Year}_{Keywords}`: first author's last name (braces stripped, LaTeX accents ASCII-folded, trailing Collaboration/Team/Group dropped), four-digit year, underscore, then the first N significant title words in PascalCase (default 3; stopwords and roman-numeral series numbers skipped). Collisions extend the keywords, then letter the year (`Smith2020a_...`). Only the `@type{key,` heads are patched; keys already in the convention are untouched, so re-running is a no-op. Entries missing author/year/title words are skipped with a printed reason. |
 | `tex-tool bib search QUERY [PATHS...] [--field NAME]` | Case-insensitive substring search; PATHS are `.bib` files or folders (default `./files`). Without `--field`, the entry key, entry type, and all field values are searched; `--field NAME` (title, author, doi, year, ...) restricts to that field, `--field key` to the entry key. Output is `[type] key: title` lines plus a count. |
 
 `add` and `rename` raise before writing anything on a key collision — resolve the duplicate, never force:
@@ -51,7 +53,7 @@ To make this skill available to Claude Code on a machine, run `python -m tex_too
 # Limits
 
 - The skill drives the CLI. Module-level detail — parsing internals, the abstract pipeline's exact conversion rules — lives in the tex_tool repository's README; consult it before extending the package, not before using the CLI.
-- No command edits entry field values: `rename` touches only keys, `add` only appends.
+- No command edits entry field values: `rename` and `autokey` touch only keys, `add` only appends, `dedupe` only deletes whole duplicate entries.
 
 # Supporting Files
 
