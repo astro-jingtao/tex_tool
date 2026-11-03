@@ -8,8 +8,8 @@ The original project is never modified — every step runs on a temp copy:
    original resolution.
 2. ``latexpand`` flattens ``\\input``/``\\include`` into the single main
    ``.tex``; the leftover ``.tex`` files are deleted.
-3. Target-specific line numbers: ``arxiv`` strips every lineno mechanism;
-   ``aas`` requires line numbers to be active and refuses otherwise.
+3. Target-specific line numbers: checked, never edited — ``arxiv`` refuses
+   a document with line numbers active, ``aas`` refuses one without.
 4. Unused macro definitions are reported (and optionally stripped).
 5. Unless ``--no-verify``: both the original and the flattened copy are
    compiled fresh and their PDF word streams must match.
@@ -107,13 +107,16 @@ def _flatten(clean_out: Path, main_name: str) -> None:
             directory.rmdir()
 
 
-def _apply_line_targets(main_path: Path, target: str) -> None:
-    """Enforce the target's line-number policy on the flattened main .tex."""
-    text, encoding = _read_tex(main_path)
-    state = linenumbers.read_state(text)
+def _check_line_targets(main_path: Path, target: str) -> None:
+    """Check the target's line-number policy on the flattened main .tex.
+
+    Line numbers are never edited automatically: a non-conforming document
+    is an error the user fixes at the source.
+    """
+    state = linenumbers.read_state(_read_tex(main_path)[0])
     if state.aastex:
         print(f"Document class: {state.document_class} (AASTeX)")
-    if target != "arxiv":
+    if target == "aas":
         if not state.active:
             raise ValueError(
                 "AAS submission requires line numbers: add the AASTeX 'linenumbers' "
@@ -121,15 +124,16 @@ def _apply_line_targets(main_path: Path, target: str) -> None:
             )
         print("Line numbers: active (required for AAS).")
         return
-    if not (state.active or state.package):
-        print("Line numbers: none (arXiv).")
+    if state.active:
+        raise ValueError(
+            "arXiv submission must not carry line numbers: remove the AASTeX "
+            "'linenumbers' class option, the lineno package, or \\linenumbers "
+            "in the source (submit does not edit line numbers automatically)"
+        )
+    if state.package:
+        print("Line numbers: inactive (lineno package loaded but not activated).")
         return
-    text, removals = linenumbers.strip_linenos(text)
-    for removal in removals:
-        print(f"Line numbers (arXiv): {removal}")
-    if linenumbers.read_state(text).active:
-        raise RuntimeError("line numbers still active after stripping")
-    main_path.write_text(text, encoding=encoding)
+    print("Line numbers: none.")
 
 
 def _report_macros(main_path: Path, strip: bool) -> None:
@@ -176,11 +180,9 @@ def _strip_linenos_in_tree(root: Path) -> None:
             tex.write_text(stripped, encoding=encoding)
 
 
-def _verify(stage: Path, out_dir: Path, stem: str, target: str) -> None:
+def _verify(stage: Path, out_dir: Path, stem: str) -> None:
     """Compile original and flattened copies; their PDF word streams must match."""
     print("Verifying: compiling original and flattened copies, comparing PDF text...")
-    if target == "arxiv":
-        _strip_linenos_in_tree(stage)
     difference = diff_texts(
         compile_and_extract(stage, stem),
         compile_and_extract(out_dir, stem),
@@ -229,7 +231,7 @@ def prepare_submission(
         clean_out = _run_cleaner(stage)
         print(f"Flattening with latexpand ({main_name}) ...")
         _flatten(clean_out, main_name)
-        _apply_line_targets(clean_out / main_name, target)
+        _check_line_targets(clean_out / main_name, target)
         _report_macros(clean_out / main_name, strip_unused)
 
         if output.exists():
@@ -237,7 +239,7 @@ def prepare_submission(
         shutil.move(str(clean_out), str(output))
         _final_checks(output, main_name)
         if verify:
-            _verify(stage, output, stem, target)
+            _verify(stage, output, stem)
 
     print(f"Submission-ready copy: {output}")
     for path in sorted(p.relative_to(output).as_posix() for p in output.rglob("*")):
@@ -262,7 +264,7 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> None:
         "--target",
         choices=("arxiv", "aas"),
         default=DEFAULT_TARGET,
-        help="submission target: arxiv strips line numbers, aas requires them",
+        help="submission target: arxiv forbids line numbers, aas requires them",
     )
     parser.add_argument(
         "--strip-unused-macros",

@@ -84,7 +84,7 @@ class TestPrepare:
     def test_arxiv_pipeline(
         self, tmp_path: Path, fake_externals: FakeExternals, capsys: pytest.CaptureFixture
     ) -> None:
-        project = make_project(tmp_path)
+        project = make_project(tmp_path, lineno=False)
         before = {
             p.relative_to(project).as_posix(): (p.read_bytes() if p.is_file() else None)
             for p in project.rglob("*")
@@ -108,7 +108,7 @@ class TestPrepare:
         assert (out / "figs" / "fig1.pdf").read_bytes() == b"%PDF-fake-original"
         captured = capsys.readouterr()
         assert "Unused macro definitions: unused" in captured.out
-        assert "Line numbers (arXiv)" in captured.out
+        assert "Line numbers: none." in captured.out
 
         after = {
             p.relative_to(project).as_posix(): (p.read_bytes() if p.is_file() else None)
@@ -116,8 +116,16 @@ class TestPrepare:
         }
         assert after == before
 
+    def test_arxiv_refuses_active_line_numbers(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        project = make_project(tmp_path, lineno=True)
+
+        with pytest.raises(ValueError, match="must not carry line numbers"):
+            prepare_submission(str(project), output_dir=str(tmp_path / "o"), verify=False)
+
     def test_strip_unused_macros(self, tmp_path: Path, fake_externals: FakeExternals) -> None:
-        project = make_project(tmp_path)
+        project = make_project(tmp_path, lineno=False)
         out = tmp_path / "paper_submit"
 
         prepare_submission(str(project), output_dir=str(out), strip_unused=True, verify=False)
@@ -135,7 +143,7 @@ class TestPrepare:
             )
 
     def test_aas_keeps_line_numbers(self, tmp_path: Path, fake_externals: FakeExternals) -> None:
-        project = make_project(tmp_path)
+        project = make_project(tmp_path, lineno=True)
         out = tmp_path / "o"
 
         prepare_submission(str(project), output_dir=str(out), target="aas", verify=False)
@@ -172,7 +180,7 @@ class TestPrepare:
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture,
     ) -> None:
-        project = make_project(tmp_path)
+        project = make_project(tmp_path, lineno=False)
         out = tmp_path / "o"
         monkeypatch.setattr(
             "tex_tool.submit.prepare.compile_and_extract", lambda *_args, **_kw: "same words"
@@ -190,7 +198,7 @@ class TestPrepare:
         fake_externals: FakeExternals,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        project = make_project(tmp_path)
+        project = make_project(tmp_path, lineno=False)
         out = tmp_path / "o"
 
         def fake_extract(dir_path, _stem, *, out=out):
@@ -220,7 +228,7 @@ class TestSubmitCli:
     def test_cli_end_to_end_with_fakes(
         self, tmp_path: Path, fake_externals: FakeExternals, capsys: pytest.CaptureFixture
     ) -> None:
-        project = make_project(tmp_path)
+        project = make_project(tmp_path, lineno=False)
         out = tmp_path / "paper_submit"
 
         main(["submit", str(project), "-o", str(out), "--no-verify", "--strip-unused-macros"])
@@ -257,8 +265,6 @@ class TestSubmitLive:
         (project / "main.tex").write_text(
             "\\documentclass{article}\n"
             "\\usepackage{graphicx}\n"
-            "\\usepackage{lineno}\n"
-            "\\linenumbers\n"
             "\\newcommand{\\deadmacro}{z}\n"
             "\\begin{document}\n"
             "\\input{sec/intro}\n"
