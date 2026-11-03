@@ -185,14 +185,39 @@ class TestPrepare:
         monkeypatch.setattr(
             "tex_tool.submit.prepare.compile_and_extract", lambda *_args, **_kw: "same words"
         )
+        monkeypatch.setattr("tex_tool.submit.prepare.pdf_text", lambda _pdf: "same words")
 
         prepare_submission(str(project), output_dir=str(out))
 
         assert not (out / "main.pdf").exists()
         assert not (out / "main.aux").exists()
-        assert "Verify: PASS" in capsys.readouterr().out
+        captured = capsys.readouterr().out
+        assert "Verify (compile method): PASS" in captured
+        assert "Verify (processing): PASS" in captured
 
-    def test_verify_fail_raises(
+    def test_verify_compiles_original_in_place_when_no_pdf(
+        self,
+        tmp_path: Path,
+        fake_externals: FakeExternals,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        (project / "main.pdf").unlink()
+        out = tmp_path / "o"
+        compiled = []
+
+        def fake_extract(dir_path, _stem, _steps, *, clean=True):
+            compiled.append((Path(dir_path), clean))
+            return "same words"
+
+        monkeypatch.setattr("tex_tool.submit.prepare.compile_and_extract", fake_extract)
+
+        prepare_submission(str(project), output_dir=str(out))
+
+        assert (project, False) in compiled  # original compiled incrementally
+        assert all(clean for path, clean in compiled if path != project)
+
+    def test_verify_method_fail_raises(
         self,
         tmp_path: Path,
         fake_externals: FakeExternals,
@@ -200,13 +225,30 @@ class TestPrepare:
     ) -> None:
         project = make_project(tmp_path, lineno=False)
         out = tmp_path / "o"
+        monkeypatch.setattr("tex_tool.submit.prepare.pdf_text", lambda _pdf: "stale words")
+        monkeypatch.setattr(
+            "tex_tool.submit.prepare.compile_and_extract", lambda *_args, **_kw: "fresh words"
+        )
 
-        def fake_extract(dir_path, _stem, *, out=out):
-            return "reference words" if Path(dir_path) != out else "flat words"
+        with pytest.raises(RuntimeError, match=r"Verify \(compile method\): FAIL"):
+            prepare_submission(str(project), output_dir=str(out))
+
+    def test_verify_processing_fail_raises(
+        self,
+        tmp_path: Path,
+        fake_externals: FakeExternals,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        out = tmp_path / "o"
+        monkeypatch.setattr("tex_tool.submit.prepare.pdf_text", lambda _pdf: "same words")
+
+        def fake_extract(dir_path, _stem, _steps, *, clean=True, out=out):
+            return "flat words" if Path(dir_path) == out else "same words"
 
         monkeypatch.setattr("tex_tool.submit.prepare.compile_and_extract", fake_extract)
 
-        with pytest.raises(RuntimeError, match="Verify: FAIL"):
+        with pytest.raises(RuntimeError, match=r"Verify \(processing\): FAIL"):
             prepare_submission(str(project), output_dir=str(out))
 
 

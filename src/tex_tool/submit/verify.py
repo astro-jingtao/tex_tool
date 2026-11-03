@@ -1,4 +1,13 @@
-"""Compile a LaTeX tree with pdflatex and compare PDFs by extracted text.
+"""Compile a LaTeX tree and compare PDFs by extracted text.
+
+The compile method comes from the project's VSCode LaTeX Workshop
+configuration when one is present (limited support: the first recipe — or
+the one named by ``latex-workshop.latex.recipe.default`` — translated tool
+by tool, with the placeholders ``%DOC%``/``%DOCFILE%``/``%DIR%``/``%OUTDIR%``
+substituted). Anything the translator cannot handle falls back to the
+default: pdflatex run twice. Bibliography steps (bibtex/biber) are skipped
+on trees without a ``.bib`` — every tree in the comparison ships the
+``.bbl`` instead.
 
 The comparison is text-level: both PDFs go through ``pdftotext`` and the
 word-token sequences must match. A byte/pixel comparison of two separately
@@ -6,14 +15,22 @@ compiled PDFs is dominated by timestamps and font embedding noise; the
 word stream is the content the flatten + clean pipeline must preserve.
 """
 
+from dataclasses import dataclass
 import difflib
+import json
 from pathlib import Path
 import re
 import subprocess
 import tempfile
 from typing import Optional
 
-_OUTPUT_LINE = re.compile(r"Output written on .*?\((\d+) pages?")
+_PLACEHOLDER = re.compile(r"%([A-Z_]+)%")
+
+# Tools that drive the whole build themselves (bibtex runs, reruns) — one
+# round suffices. Explicit tool chains get two rounds to resolve refs.
+_DRIVER_COMMANDS = {"latexmk"}
+# Steps that only make sense on a tree carrying a .bib; skipped elsewhere.
+_BIB_COMMANDS = {"bibtex", "biber"}
 
 # Build artifacts that a fresh compile must not inherit (and that must not
 # ship with the flattened output after verification compiles it).
@@ -36,40 +53,161 @@ BUILD_ARTIFACT_SUFFIXES = (
 )
 
 
-def _pdflatex(dir_path: Path, main_stem: str) -> str:
-    """Run pdflatex once on *main_stem*.tex in *dir_path*; return its stdout."""
-    result = subprocess.run(
-        ["pdflatex", "-interaction=nonstopmode", "-halt-on-error", f"{main_stem}.tex"],
-        cwd=dir_path,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
-    if result.returncode != 0:
-        tail = "\n".join(result.stdout.splitlines()[-15:])
-        raise RuntimeError(f"pdflatex failed on {main_stem}.tex (rc={result.returncode}):\n{tail}")
-    return result.stdout
+@dataclass(frozen=True)
+class CompileStep:
+    """One command of a compile method, placeholders already substituted."""
+
+    command: str
+    args: tuple[str, ...]
+
+    def describe(self) -> str:
+        """Human-readable one-liner, e.g. ``pdflatex -pdf main.tex``."""
+        return " ".join((self.command, *self.args))
 
 
-def fresh_compile(dir_path: Path, main_stem: str) -> Path:
-    """Compile *main_stem*.tex from a clean state; two passes resolve refs.
+DEFAULT_STEPS = (
+    CompileStep("pdflatex", ("-interaction=nonstopmode", "-halt-on-error", "%DOC%.tex")),
+)
+DEFAULT_METHOD = "pdflatex x2 (default)"
 
-    Returns the PDF path. A zero-page run (rc 0 but no output — the
-    aastex631 invalid-ORCID path fails this way) is an error, not success.
+
+def _load_jsonc(path: Path) -> Optional[dict]:
+    """Parse settings.json tolerating // and /* */ comments; None on failure."""
+    raw = path.read_text(encoding="utf-8", errors="replace")
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        stripped = re.sub(r"//[^\n]*", "", raw)
+        stripped = re.sub(r"/\*.*?\*/", "", stripped, flags=re.DOTALL)
+        try:
+            data = json.loads(stripped)
+        except json.JSONDecodeError:
+            return None
+    return data if isinstance(data, dict) else None
+
+
+def _substitute_args(args: list) -> Optional[tuple[str, ...]]:
+    """Resolve static placeholders; None leaves an unknown one.
+
+    ``%DIR%``/``%OUTDIR%`` become ``.`` (every compile runs in the tree it
+    compiles); ``%DOC%``/``%DOCFILE%`` stay for the run-time stem binding.
     """
-    for artifact in dir_path.glob(f"{main_stem}.*"):
-        if artifact.suffix in BUILD_ARTIFACT_SUFFIXES:
-            artifact.unlink()
-    pages = 0
-    for _ in range(2):
-        stdout = _pdflatex(dir_path, main_stem)
-        match = _OUTPUT_LINE.search(stdout)
-        pages = int(match.group(1)) if match else 0
+    mapping = {"DIR": ".", "OUTDIR": "."}
+    substituted = []
+    for arg in args:
+        if not isinstance(arg, str):
+            return None
+
+        def replace(match: re.Match) -> str:
+            return mapping.get(match.group(1), match.group(0))
+
+        new_arg = _PLACEHOLDER.sub(replace, arg)
+        leftover = _PLACEHOLDER.findall(new_arg)
+        if any(name not in ("DOC", "DOCFILE") for name in leftover):
+            return None
+        substituted.append(new_arg)
+    return tuple(substituted)
+
+
+def resolve_compile_recipe(project_dir: Path, stem: str) -> tuple[tuple[CompileStep, ...], str]:
+    """Compile method for *project_dir*: VSCode recipe when usable, else default.
+
+    Returns the steps and a human-readable description of where they came
+    from. Every configuration problem (missing/unparseable settings, exotic
+    placeholders, dangling tool names) degrades to the default method.
+    """
+    settings = project_dir / ".vscode" / "settings.json"
+    if settings.is_file():
+        translated = _vscode_steps(_load_jsonc(settings))
+        if translated:
+            steps, name = translated
+            return steps, f"{_describe(steps)} (VSCode recipe '{name}')"
+        return DEFAULT_STEPS, f"{DEFAULT_METHOD}; .vscode settings not usable"
+    return DEFAULT_STEPS, DEFAULT_METHOD
+
+
+def _vscode_steps(data: Optional[dict]) -> Optional[tuple[tuple[CompileStep, ...], str]]:
+    """Translate the LaTeX Workshop recipe of *data*; None when impossible."""
+    if not data:
+        return None
+    tools = data.get("latex-workshop.latex.tools")
+    recipes = data.get("latex-workshop.latex.recipes")
+    if not isinstance(tools, list) or not isinstance(recipes, list) or not tools or not recipes:
+        return None
+    tools_by_name = {t.get("name"): t for t in tools if isinstance(t, dict) and t.get("name")}
+    default_name = data.get("latex-workshop.latex.recipe.default")
+    recipe = next(
+        (r for r in recipes if isinstance(r, dict) and r.get("name") == default_name),
+        recipes[0] if isinstance(recipes[0], dict) else None,
+    )
+    if not recipe:
+        return None
+    steps = []
+    for tool_name in recipe.get("tools") or []:
+        tool = tools_by_name.get(tool_name)
+        if not tool or not isinstance(tool.get("command"), str):
+            return None
+        args = _substitute_args(tool.get("args") or [])
+        if args is None:
+            return None
+        steps.append(CompileStep(tool["command"], args))
+    if not steps:
+        return None
+    return tuple(steps), recipe.get("name", "")
+
+
+def _describe(steps: tuple[CompileStep, ...]) -> str:
+    """One line naming every distinct step of the method."""
+    return " -> ".join(dict.fromkeys(step.describe() for step in steps))
+
+
+def _run_steps(dir_path: Path, stem: str, steps: tuple[CompileStep, ...]) -> None:
+    """Run the compile steps in *dir_path*; bib steps skip on bbl-only trees."""
+    has_bib = any(dir_path.rglob("*.bib"))
+    for step in steps:
+        if step.command in _BIB_COMMANDS and not has_bib:
+            continue
+        args = [arg.replace("%DOC%", stem).replace("%DOCFILE%", stem) for arg in step.args]
+        result = subprocess.run(
+            [step.command, *args],
+            cwd=dir_path,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        if result.returncode != 0:
+            tail = "\n".join((result.stdout + result.stderr).splitlines()[-15:])
+            raise RuntimeError(f"{step.command} failed (rc={result.returncode}):\n{tail}")
+
+
+def compile_pdf(
+    dir_path: Path,
+    main_stem: str,
+    steps: tuple[CompileStep, ...] = DEFAULT_STEPS,
+    *,
+    clean: bool = True,
+) -> Path:
+    """Compile *main_stem*.tex in *dir_path* with *steps*; return the PDF path.
+
+    A clean compile (default) first removes inherited build artifacts;
+    driver-based chains (latexmk) run once, explicit tool chains twice so
+    cross-references resolve. With ``clean=False`` the existing artifacts
+    are kept — the incremental mode used on the original project. A zero-
+    page run (rc 0 but no output — the aastex631 invalid-ORCID path fails
+    this way) is an error, not success.
+    """
+    if clean:
+        for artifact in dir_path.glob(f"{main_stem}.*"):
+            if artifact.suffix in BUILD_ARTIFACT_SUFFIXES:
+                artifact.unlink()
+    rounds = 1 if any(step.command in _DRIVER_COMMANDS for step in steps) else 2
+    for _ in range(rounds):
+        _run_steps(dir_path, main_stem, steps)
     pdf = dir_path / f"{main_stem}.pdf"
-    if pages < 1 or not pdf.exists() or pdf.stat().st_size == 0:
-        raise RuntimeError(f"compile of {main_stem}.tex produced no PDF pages")
+    if not pdf.exists() or pdf.stat().st_size == 0:
+        raise RuntimeError(f"compile of {main_stem}.tex produced no PDF")
     return pdf
 
 
@@ -90,9 +228,15 @@ def pdf_text(pdf: Path) -> str:
         return txt.read_text(encoding="utf-8", errors="replace")
 
 
-def compile_and_extract(dir_path: Path, main_stem: str) -> str:
-    """Fresh-compile a tree and return its PDF's word text."""
-    return pdf_text(fresh_compile(dir_path, main_stem))
+def compile_and_extract(
+    dir_path: Path,
+    main_stem: str,
+    steps: tuple[CompileStep, ...] = DEFAULT_STEPS,
+    *,
+    clean: bool = True,
+) -> str:
+    """Compile a tree with *steps* and return its PDF's word text."""
+    return pdf_text(compile_pdf(dir_path, main_stem, steps, clean=clean))
 
 
 def diff_texts(reference: str, candidate: str) -> Optional[str]:
@@ -104,6 +248,6 @@ def diff_texts(reference: str, candidate: str) -> Optional[str]:
     diff_lines = list(difflib.unified_diff(ref_words, cand_words, lineterm="", n=0))
     excerpt = "\n".join(diff_lines[:40])
     return (
-        f"word counts: reference={len(ref_words)} flattened={len(cand_words)}\n"
+        f"word counts: reference={len(ref_words)} candidate={len(cand_words)}\n"
         f"first differing tokens:\n{excerpt}"
     )

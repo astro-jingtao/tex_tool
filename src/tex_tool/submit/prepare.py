@@ -11,8 +11,11 @@ The original project is never modified — every step runs on a temp copy:
 3. Target-specific line numbers: checked, never edited — ``arxiv`` refuses
    a document with line numbers active, ``aas`` refuses one without.
 4. Unused macro definitions are reported (and optionally stripped).
-5. Unless ``--no-verify``: both the original and the flattened copy are
-   compiled fresh and their PDF word streams must match.
+5. Unless ``--no-verify``: a three-way compile comparison — original
+   project, staged copy, flattened output — with the compile method taken
+   from the project's VSCode LaTeX Workshop settings when usable (default
+   fallback: pdflatex twice). Original vs staged copy validates the method;
+   staged copy vs output validates the processing.
 """
 
 import argparse
@@ -25,7 +28,13 @@ from typing import Optional
 
 from tex_tool.submit import linenumbers
 from tex_tool.submit.macros import scan_unused, strip_unused
-from tex_tool.submit.verify import BUILD_ARTIFACT_SUFFIXES, compile_and_extract, diff_texts
+from tex_tool.submit.verify import (
+    BUILD_ARTIFACT_SUFFIXES,
+    compile_and_extract,
+    diff_texts,
+    pdf_text,
+    resolve_compile_recipe,
+)
 
 COMMAND = "submit"
 COMMAND_HELP = "Prepare a flattened, submission-ready copy of a LaTeX project"
@@ -180,20 +189,49 @@ def _strip_linenos_in_tree(root: Path) -> None:
             tex.write_text(stripped, encoding=encoding)
 
 
-def _verify(stage: Path, out_dir: Path, stem: str) -> None:
-    """Compile original and flattened copies; their PDF word streams must match."""
-    print("Verifying: compiling original and flattened copies, comparing PDF text...")
-    difference = diff_texts(
-        compile_and_extract(stage, stem),
-        compile_and_extract(out_dir, stem),
-    )
+def _verify(project: Path, stage: Path, out_dir: Path, stem: str) -> None:
+    """Three-way verify: original project vs staged copy vs processed output.
+
+    Leg 1 (original vs staged copy) validates the compile method: the staged
+    copy is a faithful copy of the project, so any text difference means the
+    resolved compile method fails to reproduce the project's own build —
+    or the project's existing PDF is stale. Leg 2 (staged copy vs output)
+    validates the flatten + clean processing. The original is compiled in
+    place only when it carries no PDF yet; then its build artifacts are
+    kept and standard ones may be added.
+    """
+    steps, method = resolve_compile_recipe(project, stem)
+    print(f"Verifying (compile method: {method}) ...")
+    original_pdf = project / f"{stem}.pdf"
+    if original_pdf.exists():
+        original_text = pdf_text(original_pdf)
+        original_label = f"existing {stem}.pdf"
+    else:
+        original_text = compile_and_extract(project, stem, steps, clean=False)
+        original_label = "fresh compile of the original in place"
+    stage_text = compile_and_extract(stage, stem, steps)
+    output_text = compile_and_extract(out_dir, stem, steps)
     for artifact in out_dir.glob(f"{stem}.*"):
         if artifact.suffix in BUILD_ARTIFACT_SUFFIXES:
             artifact.unlink()
-    if difference is None:
-        print("Verify: PASS — flattened PDF text matches the original.")
+
+    method_diff = diff_texts(original_text, stage_text)
+    if method_diff is None:
+        print("Verify (compile method): PASS — the staged copy reproduces the original build.")
     else:
-        raise RuntimeError(f"Verify: FAIL — flattened PDF differs from the original.\n{difference}")
+        raise RuntimeError(
+            "Verify (compile method): FAIL — compiling the staged copy does not match "
+            f"the original ({original_label}).\n{method_diff}\n"
+            "The original PDF may be stale: rebuild it in your editor and rerun."
+        )
+    processing_diff = diff_texts(stage_text, output_text)
+    if processing_diff is None:
+        print("Verify (processing): PASS — the flattened copy matches the staged copy.")
+    else:
+        raise RuntimeError(
+            "Verify (processing): FAIL — the flattened copy differs from the staged copy."
+            f"\n{processing_diff}"
+        )
 
 
 def prepare_submission(
@@ -239,7 +277,7 @@ def prepare_submission(
         shutil.move(str(clean_out), str(output))
         _final_checks(output, main_name)
         if verify:
-            _verify(stage, output, stem)
+            _verify(project, stage, output, stem)
 
     print(f"Submission-ready copy: {output}")
     for path in sorted(p.relative_to(output).as_posix() for p in output.rglob("*")):

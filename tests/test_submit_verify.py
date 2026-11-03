@@ -1,53 +1,252 @@
-"""Tests for the compile-and-compare verification step (pdflatex/pdftotext faked)."""
+"""Tests for compile-method resolution and the compile-and-compare step (external CLIs faked)."""
 
 from pathlib import Path
 from subprocess import CompletedProcess
 
 import pytest
 
-from tex_tool.submit.verify import diff_texts, fresh_compile, pdf_text
+from tex_tool.submit.verify import (
+    DEFAULT_STEPS,
+    CompileStep,
+    compile_pdf,
+    diff_texts,
+    pdf_text,
+    resolve_compile_recipe,
+)
 
 
-class TestFreshCompile:
-    def test_two_passes_and_artifact_cleanup(
+def write_settings(project: Path, body: str) -> None:
+    (project / ".vscode").mkdir(exist_ok=True)
+    (project / ".vscode" / "settings.json").write_text(body, encoding="utf-8")
+
+
+LATEXMK_SETTINGS = """{
+    "latex-workshop.latex.tools": [
+        {
+            "name": "latexmk",
+            "command": "latexmk",
+            "args": [
+                "-synctex=1",
+                "-interaction=nonstopmode",
+                "-file-line-error",
+                "-pdf",
+                "-outdir=%OUTDIR%",
+                "%DOC%"
+            ]
+        }
+    ],
+    "latex-workshop.latex.recipes": [
+        {"name": "latexmk", "tools": ["latexmk"]}
+    ]
+}
+"""
+
+
+class TestResolveCompileRecipe:
+    def test_no_settings_gives_default(self, tmp_path: Path) -> None:
+        steps, method = resolve_compile_recipe(tmp_path, "main")
+        assert steps == DEFAULT_STEPS
+        assert method == "pdflatex x2 (default)"
+
+    def test_latexmk_recipe_is_translated(self, tmp_path: Path) -> None:
+        write_settings(tmp_path, LATEXMK_SETTINGS)
+        steps, method = resolve_compile_recipe(tmp_path, "main")
+        assert steps == (
+            CompileStep(
+                "latexmk",
+                (
+                    "-synctex=1",
+                    "-interaction=nonstopmode",
+                    "-file-line-error",
+                    "-pdf",
+                    "-outdir=.",
+                    "%DOC%",
+                ),
+            ),
+        )
+        assert "latexmk" in method
+        assert "VSCode recipe 'latexmk'" in method
+
+    def test_tool_chain_with_placeholders(self, tmp_path: Path) -> None:
+        write_settings(
+            tmp_path,
+            """{
+    "latex-workshop.latex.tools": [
+        {"name": "pdflatex", "command": "pdflatex",
+         "args": ["%DOC%", "-shell-escape"]},
+        {"name": "bibtex", "command": "bibtex", "args": ["%DOCFILE%"]}
+    ],
+    "latex-workshop.latex.recipes": [
+        {"name": "full", "tools": ["pdflatex", "bibtex", "pdflatex"]}
+    ]
+}""",
+        )
+        steps, _ = resolve_compile_recipe(tmp_path, "paper")
+        assert [step.command for step in steps] == ["pdflatex", "bibtex", "pdflatex"]
+        assert steps[0].args == ("%DOC%", "-shell-escape")
+
+    def test_default_recipe_setting_selects_by_name(self, tmp_path: Path) -> None:
+        write_settings(
+            tmp_path,
+            """{
+    "latex-workshop.latex.tools": [
+        {"name": "pdflatex", "command": "xelatex", "args": ["%DOC%"]},
+        {"name": "other", "command": "lualatex", "args": ["%DOC%"]}
+    ],
+    "latex-workshop.latex.recipes": [
+        {"name": "first", "tools": ["pdflatex"]},
+        {"name": "second", "tools": ["other"]}
+    ],
+    "latex-workshop.latex.recipe.default": "second"
+}""",
+        )
+        steps, method = resolve_compile_recipe(tmp_path, "main")
+        assert steps[0].command == "lualatex"
+        assert "second" in method
+
+    def test_jsonc_comments_are_tolerated(self, tmp_path: Path) -> None:
+        write_settings(
+            tmp_path,
+            """{
+    // LaTeX Workshop config
+    "latex-workshop.latex.tools": [
+        {"name": "pdflatex", "command": "xelatex", "args": ["%DOC%"]} /* engine */
+    ],
+    "latex-workshop.latex.recipes": [{"name": "x", "tools": ["pdflatex"]}]
+}""",
+        )
+        steps, _ = resolve_compile_recipe(tmp_path, "main")
+        assert steps[0].command == "xelatex"
+
+    def test_unknown_placeholder_falls_back(self, tmp_path: Path) -> None:
+        write_settings(
+            tmp_path,
+            """{
+    "latex-workshop.latex.tools": [
+        {"name": "pdflatex", "command": "pdflatex", "args": ["%TMPDIR%/%DOC%"]}
+    ],
+    "latex-workshop.latex.recipes": [{"name": "x", "tools": ["pdflatex"]}]
+}""",
+        )
+        steps, method = resolve_compile_recipe(tmp_path, "main")
+        assert steps == DEFAULT_STEPS
+        assert "not usable" in method
+
+    def test_broken_json_falls_back(self, tmp_path: Path) -> None:
+        write_settings(tmp_path, "{ not json at all ,,")
+        steps, method = resolve_compile_recipe(tmp_path, "main")
+        assert steps == DEFAULT_STEPS
+        assert "not usable" in method
+
+    def test_dangling_tool_name_falls_back(self, tmp_path: Path) -> None:
+        write_settings(
+            tmp_path,
+            """{
+    "latex-workshop.latex.tools": [
+        {"name": "pdflatex", "command": "pdflatex", "args": ["%DOC%"]}
+    ],
+    "latex-workshop.latex.recipes": [{"name": "x", "tools": ["missing", "pdflatex"]}]
+}""",
+        )
+        assert resolve_compile_recipe(tmp_path, "main")[0] == DEFAULT_STEPS
+
+
+class TestCompilePdf:
+    def test_explicit_chain_runs_two_rounds_and_cleans(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         (tmp_path / "main.aux").write_text("stale")
         (tmp_path / "main.pdf").write_bytes(b"stale")
-        passes = []
+        runs = []
 
-        def fake_pdflatex(dir_path: Path, main_stem: str) -> str:
-            passes.append(main_stem)
-            (dir_path / f"{main_stem}.pdf").write_bytes(b"%PDF-fresh")
-            return "Output written on main.pdf (2 pages, 12345 bytes)."
+        def fake_run(cmd: list[str], **kwargs: str):
+            runs.append(cmd[0])
+            (tmp_path / "main.pdf").write_bytes(b"%PDF-fresh")
+            return CompletedProcess(cmd, 0, "", "")
 
-        monkeypatch.setattr("tex_tool.submit.verify._pdflatex", fake_pdflatex)
+        monkeypatch.setattr("tex_tool.submit.verify.subprocess.run", fake_run)
+        steps = (CompileStep("pdflatex", ("main.tex",)),)
 
-        pdf = fresh_compile(tmp_path, "main")
+        pdf = compile_pdf(tmp_path, "main", steps)
 
-        assert pdf == tmp_path / "main.pdf"
-        assert len(passes) == 2
         assert pdf.read_bytes() == b"%PDF-fresh"
+        assert runs == ["pdflatex", "pdflatex"]
+        assert not (tmp_path / "main.aux").exists()
 
-    def test_zero_page_run_is_an_error(
+    def test_driver_chain_runs_once(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        runs = []
+
+        def fake_run(cmd: list[str], **kwargs: str):
+            runs.append(cmd[0])
+            (tmp_path / "main.pdf").write_bytes(b"%PDF-fresh")
+            return CompletedProcess(cmd, 0, "", "")
+
+        monkeypatch.setattr("tex_tool.submit.verify.subprocess.run", fake_run)
+        steps = (CompileStep("latexmk", ("-pdf", "main")),)
+
+        compile_pdf(tmp_path, "main", steps)
+
+        assert runs == ["latexmk"]
+
+    def test_bib_step_skipped_without_bib(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(
-            "tex_tool.submit.verify._pdflatex", lambda *_args: "No pages of output."
+        runs = []
+
+        def fake_run(cmd: list[str], **kwargs: str):
+            runs.append(cmd[0])
+            (tmp_path / "main.pdf").write_bytes(b"%PDF-fresh")
+            return CompletedProcess(cmd, 0, "", "")
+
+        monkeypatch.setattr("tex_tool.submit.verify.subprocess.run", fake_run)
+        steps = (
+            CompileStep("pdflatex", ("main.tex",)),
+            CompileStep("bibtex", ("main",)),
+            CompileStep("pdflatex", ("main.tex",)),
         )
 
-        with pytest.raises(RuntimeError, match="no PDF pages"):
-            fresh_compile(tmp_path, "main")
+        compile_pdf(tmp_path, "main", steps)
+
+        assert "bibtex" not in runs
+        (tmp_path / "refs.bib").write_text("x", encoding="utf-8")
+        runs.clear()
+        compile_pdf(tmp_path, "main", steps)
+        assert "bibtex" in runs
+
+    def test_incremental_mode_keeps_artifacts(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (tmp_path / "main.aux").write_text("precious")
+
+        monkeypatch.setattr(
+            "tex_tool.submit.verify.subprocess.run",
+            lambda cmd, **kw: (
+                (tmp_path / "main.pdf").write_bytes(b"%PDF"),
+                CompletedProcess(cmd, 0, "", ""),
+            )[1],
+        )
+
+        compile_pdf(tmp_path, "main", (CompileStep("latexmk", ("-pdf", "main")),), clean=False)
+
+        assert (tmp_path / "main.aux").read_text(encoding="utf-8") == "precious"
 
     def test_failed_run_reports_tail(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        def fake_pdflatex(dir_path: Path, main_stem: str) -> str:
-            (dir_path / f"{main_stem}.log").write_text("boom")
-            raise RuntimeError("pdflatex failed on main.tex (rc=1):\n! LaTeX Error: boom")
-
-        monkeypatch.setattr("tex_tool.submit.verify._pdflatex", fake_pdflatex)
+        monkeypatch.setattr(
+            "tex_tool.submit.verify.subprocess.run",
+            lambda cmd, **kw: CompletedProcess(cmd, 1, "! LaTeX Error: boom\nline2", ""),
+        )
 
         with pytest.raises(RuntimeError, match="LaTeX Error: boom"):
-            fresh_compile(tmp_path, "main")
+            compile_pdf(tmp_path, "main")
+
+    def test_no_pdf_is_an_error(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(
+            "tex_tool.submit.verify.subprocess.run",
+            lambda cmd, **kw: CompletedProcess(cmd, 0, "no output", ""),
+        )
+
+        with pytest.raises(RuntimeError, match="produced no PDF"):
+            compile_pdf(tmp_path, "main")
 
 
 class TestPdfText:
@@ -73,7 +272,7 @@ class TestDiffTexts:
 
     def test_difference_reports_counts_and_tokens(self) -> None:
         difference = diff_texts("one two three", "one TWO three four")
-        assert "reference=3 flattened=4" in difference
+        assert "reference=3 candidate=4" in difference
         assert "-two" in difference
         assert "+TWO" in difference
         assert "+four" in difference
