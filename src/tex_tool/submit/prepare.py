@@ -3,9 +3,9 @@
 The original project is never modified — every step runs on a temp copy:
 
 1. ``arxiv_latex_cleaner`` removes comments, drops unreferenced files and
-   the ``.bib`` (arXiv runs no bibtex: the ``.bbl`` ships instead, and it
-   must already exist next to the main file), and copies images at their
-   original resolution.
+   the ``.bib`` (arXiv runs no bibtex: for documents using
+   ``\\bibliography`` the ``.bbl`` ships instead and must already exist
+   next to the main file), and copies images at their original resolution.
 2. ``latexpand`` flattens ``\\input``/``\\include`` into the single main
    ``.tex``; the leftover ``.tex`` files are deleted.
 3. With ``--flatten-figures``: subdirectory images move to the output root
@@ -310,7 +310,8 @@ def prepare_submission(
     with tempfile.TemporaryDirectory(prefix="tex_tool-submit-") as tmpdir:
         stage = Path(tmpdir) / "project"
         _stage_copy(project, stage, excluded)
-        if not (stage / f"{stem}.bbl").exists():
+        uses_bibtex = re.search(r"\\bibliography\s*\{", _read_tex(stage / main_name)[0])
+        if uses_bibtex and not (stage / f"{stem}.bbl").exists():
             raise ValueError(
                 f"no {stem}.bbl next to {main_name}: compile the project first — "
                 "the submission ships the .bbl, not the .bib"

@@ -10,7 +10,7 @@ from tex_tool.cli import main
 from tex_tool.submit.prepare import find_main_tex, prepare_submission
 
 MAIN_TEX = (
-    "\\documentclass[linenumbers]{aastex631}\n"
+    "\\documentclass[linenumbers]{aastex701}\n"
     "% TODO secret note\n"
     "\\newcommand{\\unused}{X}\n"
     "\\newcommand{\\keepme}{K}\n"
@@ -57,7 +57,8 @@ class FakeExternals:
             shutil.copytree(stage / "sec", out / "sec")
             shutil.copytree(stage / "figs", out / "figs")
             for name in ("main.tex", "main.bbl", "draft_notes.tex"):
-                shutil.copy2(stage / name, out / name)
+                if (stage / name).exists():
+                    shutil.copy2(stage / name, out / name)
             text = (
                 (out / "main.tex").read_text(encoding="utf-8").replace("% TODO secret note\n", "")
             )
@@ -168,6 +169,27 @@ class TestPrepare:
 
         with pytest.raises(ValueError, match="\\.bbl"):
             prepare_submission(str(project), output_dir=str(tmp_path / "o"), verify=False)
+
+    def test_no_bibliography_needs_no_bbl(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        (project / "main.bbl").unlink()
+        (project / "refs.bib").unlink()
+        (project / "main.tex").write_text(
+            (project / "main.tex")
+            .read_text(encoding="utf-8")
+            .replace(
+                "\\bibliography{refs}\n",
+                "\\begin{thebibliography}{1}\n"
+                "\\bibitem{x} Someone. Something.\\end{thebibliography}\n",
+            ),
+            encoding="utf-8",
+        )
+
+        prepare_submission(str(project), output_dir=str(tmp_path / "o"), verify=False)
+
+        assert (tmp_path / "o" / "main.tex").is_file()
 
     def test_default_output_is_timestamped_submit_dir(
         self, tmp_path: Path, fake_externals: FakeExternals
@@ -371,3 +393,46 @@ class TestSubmitLive:
         assert "\\deadmacro" not in flat
         assert "Hello intro." in flat
         assert not list(out.rglob("*.bib"))
+
+
+def _aastex701_present() -> bool:
+    if not shutil.which("kpsewhich"):
+        return False
+    return (
+        real_subprocess.run(
+            ["kpsewhich", "aastex701.cls"], capture_output=True, check=False
+        ).returncode
+        == 0
+    )
+
+
+class TestSubmitLiveAastex701:
+    """End-to-end on the AASTeX v7 sample with the real aastex701 class."""
+
+    @pytest.mark.skipif(
+        not (_live_tools_present() and _aastex701_present()),
+        reason="TeX toolchain or aastex701.cls not installed; live test skipped",
+    )
+    def test_full_pipeline_on_sample7(self, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+        project = tmp_path / "v7paper"
+        project.mkdir()
+        fixture = Path(__file__).parent / "example" / "sample7.tex"
+        # byte-safe round trip: sample7 uses the aastex7 (v7.0) class name
+        text = fixture.read_text(encoding="latin-1").replace("{aastex7}", "{aastex701}")
+        (project / "sample7.tex").write_text(text, encoding="latin-1")
+        real_subprocess.run(  # the user's own build: produces the reference PDF
+            ["pdflatex", "-interaction=nonstopmode", "-halt-on-error", "sample7.tex"],
+            cwd=project,
+            check=True,
+            capture_output=True,
+        )
+
+        prepare_submission(str(project))  # default output: <project>/submit/<timestamp>
+
+        captured = capsys.readouterr().out
+        assert "Verify (compile method): PASS" in captured
+        assert "Verify (processing): PASS" in captured
+        out = next((project / "submit").iterdir())
+        assert (out / "sample7.tex").is_file()
+        assert (out / ".gitignore").is_file()
+        assert not [p for p in out.rglob("*") if p.suffix in (".aux", ".log", ".pdf")]
