@@ -69,6 +69,78 @@ class TestAdd:
             add_entries(str(bib), EXISTING + INCOMING, rename="x")
 
 
+class TestAddAutokey:
+    def test_generates_convention_key(self, tmp_path: Path) -> None:
+        bib = tmp_path / "refs.bib"
+        _write_bib(bib, EXISTING)
+
+        added = add_entries(str(bib), INCOMING, autokey=True)
+
+        assert added == ["Roe2024_BetaPaper"]
+        assert "Roe2024_BetaPaper" in bib.read_text(encoding="utf-8")
+        assert "B2" not in bib.read_text(encoding="utf-8")
+
+    def test_collision_with_file_key_extends_to_year_letter(self, tmp_path: Path) -> None:
+        bib = tmp_path / "refs.bib"
+        _write_bib(
+            bib,
+            "@article{Roe2024_BetaPaper,\n"
+            "  title = {Other}, author = {Roe, R.}, year = {2024}\n"
+            "}\n",
+        )
+
+        added = add_entries(str(bib), INCOMING, autokey=True)
+
+        assert added == ["Roe2024a_BetaPaper"]
+
+    def test_batch_resolves_internal_collisions(self, tmp_path: Path) -> None:
+        bib = tmp_path / "refs.bib"
+        # same author/year/title, different incoming keys: the second needs
+        # the year-letter disambiguation
+        batch = INCOMING + INCOMING.replace("B2", "B3")
+
+        added = add_entries(str(bib), batch, autokey=True)
+
+        assert added == ["Roe2024_BetaPaper", "Roe2024a_BetaPaper"]
+
+    def test_entry_without_author_keeps_original_key(self, tmp_path: Path) -> None:
+        bib = tmp_path / "refs.bib"
+        keyless = "@article{B2,\n  title = {Beta Paper},\n  year = {2024}\n}\n"
+
+        added = add_entries(str(bib), keyless, autokey=True)
+
+        assert added == ["B2"]
+
+    def test_cli_autokey(self, tmp_path: Path, capsys) -> None:
+        target = tmp_path / "refs.bib"
+        _write_bib(target, EXISTING)
+        source = tmp_path / "src.bib"
+        _write_bib(source, INCOMING)
+
+        main(["bib", "add", str(target), "--file", str(source), "--autokey"])
+
+        assert "Added 1 entry to" in capsys.readouterr().out
+        assert [e["ID"] for e in read_entries(str(target))] == ["A1", "Roe2024_BetaPaper"]
+
+    def test_cli_rejects_rename_and_autokey(self, tmp_path: Path) -> None:
+        source = tmp_path / "src.bib"
+        _write_bib(source, INCOMING)
+
+        with pytest.raises(SystemExit):
+            main(
+                [
+                    "bib",
+                    "add",
+                    str(tmp_path / "refs.bib"),
+                    "--file",
+                    str(source),
+                    "--autokey",
+                    "--rename",
+                    "x",
+                ]
+            )
+
+
 class TestRename:
     def test_renames_in_place(self, tmp_path: Path) -> None:
         bib = tmp_path / "refs.bib"

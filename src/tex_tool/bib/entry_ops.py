@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 from typing import Optional
 
+from tex_tool.bib.autokey import DEFAULT_KEYWORD_WORDS, plan_key_renames
 from tex_tool.bib.merge_bib import (
     DEFAULT_BIB_FOLDER,
     parse_entries,
@@ -31,26 +32,43 @@ def _rename_key_in_text(text: str, old_key: str, new_key: str) -> str:
     return new_text
 
 
-def add_entries(bib_file: str, bibtex_text: str, rename: Optional[str] = None) -> list[str]:
+def add_entries(
+    bib_file: str,
+    bibtex_text: str,
+    rename: Optional[str] = None,
+    autokey: bool = False,
+    words: int = DEFAULT_KEYWORD_WORDS,
+) -> list[str]:
     """Append the entries in *bibtex_text* to *bib_file*.
 
     The target file is created when missing; existing content and formatting
-    are untouched (the text is appended, never re-serialized). Raises
-    ValueError when an incoming key is already in the file or is duplicated
-    inside the batch — nothing is written in that case.
+    are untouched (the text is appended, never re-serialized). The incoming
+    key is set explicitly by *rename*, or generated from author/year/title
+    when *autokey* is set (collisions with keys already in the file resolve
+    by the autokey convention). Raises ValueError when an incoming key is
+    already in the file or is duplicated inside the batch — nothing is
+    written in that case.
     """
     incoming = parse_entries(bibtex_text)
     if not incoming:
         raise ValueError("no BibTeX entries found in the given source")
+    existing_ids = (
+        {entry["ID"] for entry in read_entries(bib_file)} if Path(bib_file).exists() else set()
+    )
     if rename is not None:
         if len(incoming) != 1:
             raise ValueError(f"--rename needs exactly one incoming entry, found {len(incoming)}")
         bibtex_text = _rename_key_in_text(bibtex_text, incoming[0]["ID"], rename)
         incoming[0]["ID"] = rename
+    elif autokey:
+        renames, _skipped = plan_key_renames(
+            incoming, words, extra_occupied=frozenset(existing_ids)
+        )
+        by_old = {entry["ID"]: entry for entry in incoming}
+        for old, new in renames:
+            bibtex_text = _rename_key_in_text(bibtex_text, old, new)
+            by_old[old]["ID"] = new
 
-    existing_ids = (
-        {entry["ID"] for entry in read_entries(bib_file)} if Path(bib_file).exists() else set()
-    )
     problems = []
     duplicate_in_file = [e["ID"] for e in incoming if e["ID"] in existing_ids]
     if duplicate_in_file:
@@ -131,7 +149,13 @@ def run_add(args: argparse.Namespace) -> None:
         bibtex_text = export_bibtex(args.scix, token, base_url=args.api_base)
     else:
         bibtex_text = Path(args.file).read_text(encoding="utf-8")
-    added = add_entries(args.bib_file, bibtex_text, rename=args.rename)
+    added = add_entries(
+        args.bib_file,
+        bibtex_text,
+        rename=args.rename,
+        autokey=args.autokey,
+        words=args.words,
+    )
     plural = "y" if len(added) == 1 else "ies"
     print(f"Added {len(added)} entr{plural} to {args.bib_file}: {', '.join(added)}")
 
@@ -167,10 +191,24 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> None:
     )
     source.add_argument("--file", help="take the entry(ies) from this .bib file")
     add.add_argument("bib_file", help="target .bib file (created if missing)")
-    add.add_argument(
+    naming = add.add_mutually_exclusive_group()
+    naming.add_argument(
         "--rename",
         metavar="NEW_KEY",
-        help="rename the incoming entry key before adding",
+        help="set the incoming entry key manually before adding",
+    )
+    naming.add_argument(
+        "--autokey",
+        action="store_true",
+        help="generate the incoming key(s) as {FirstAuthorLast}{Year}_{Keywords} "
+        "(collisions with keys already in the file resolve automatically)",
+    )
+    add.add_argument(
+        "--words",
+        type=int,
+        default=DEFAULT_KEYWORD_WORDS,
+        metavar="N",
+        help=f"title words in the --autokey keyword part (default: {DEFAULT_KEYWORD_WORDS})",
     )
     add.add_argument("--token", help=f"SciX API token (default: env ${SCIX_TOKEN_ENV})")
     add.add_argument(

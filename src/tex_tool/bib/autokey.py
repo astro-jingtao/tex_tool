@@ -170,7 +170,9 @@ def entry_year(entry: dict[str, str]) -> str:
 
 
 def plan_key_renames(
-    entries: list[dict[str, str]], words: int = DEFAULT_KEYWORD_WORDS
+    entries: list[dict[str, str]],
+    words: int = DEFAULT_KEYWORD_WORDS,
+    extra_occupied: frozenset[str] = frozenset(),
 ) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
     """Compute the ``(old, new)`` renames that normalize every entry key.
 
@@ -179,6 +181,8 @@ def plan_key_renames(
     collisions resolve by extending the keywords (4th, 5th, ... word), then
     by a letter on the year (``Smith2020a_...``). Entries already matching
     their generated key are not renamed, so re-running is a no-op.
+    *extra_occupied* seeds keys that generated keys must not collide with
+    (e.g. keys already present in the target .bib file).
     """
     ids = [entry["ID"] for entry in entries]
     duplicated = sorted({key for key in ids if ids.count(key) > 1})
@@ -195,11 +199,14 @@ def plan_key_renames(
         for entry in entries
     ]
     # Skipped entries keep their old key, which stays occupied for everyone.
-    occupied = {
-        entry["ID"]: entry["ID"]
-        for entry, name, year, title_words in parsed
-        if not (name and year and title_words)
-    }
+    occupied: dict[str, str] = {key: key for key in extra_occupied}
+    occupied.update(
+        {
+            entry["ID"]: entry["ID"]
+            for entry, name, year, title_words in parsed
+            if not (name and year and title_words)
+        }
+    )
 
     renames: list[tuple[str, str]] = []
     skipped: list[tuple[str, str]] = []
