@@ -1,0 +1,289 @@
+"""Prepare a flattened, submission-ready copy of a LaTeX project.
+
+The original project is never modified — every step runs on a temp copy:
+
+1. ``arxiv_latex_cleaner`` removes comments, drops unreferenced files and
+   the ``.bib`` (arXiv runs no bibtex: the ``.bbl`` ships instead, and it
+   must already exist next to the main file), and copies images at their
+   original resolution.
+2. ``latexpand`` flattens ``\\input``/``\\include`` into the single main
+   ``.tex``; the leftover ``.tex`` files are deleted.
+3. Target-specific line numbers: ``arxiv`` strips every lineno mechanism;
+   ``aas`` requires line numbers to be active and refuses otherwise.
+4. Unused macro definitions are reported (and optionally stripped).
+5. Unless ``--no-verify``: both the original and the flattened copy are
+   compiled fresh and their PDF word streams must match.
+"""
+
+import argparse
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+from typing import Optional
+
+from tex_tool.submit import linenumbers
+from tex_tool.submit.macros import scan_unused, strip_unused
+from tex_tool.submit.verify import BUILD_ARTIFACT_SUFFIXES, compile_and_extract, diff_texts
+
+COMMAND = "submit"
+COMMAND_HELP = "Prepare a flattened, submission-ready copy of a LaTeX project"
+
+DEFAULT_TARGET = "arxiv"
+ARXIV_SOURCE_LIMIT = 50 * 1024 * 1024  # bytes; arXiv hard limit on source size
+
+
+def _read_tex(path: Path) -> tuple[str, str]:
+    """Read a .tex file as UTF-8, falling back to latin-1; text and encoding."""
+    try:
+        return path.read_text(encoding="utf-8"), "utf-8"
+    except UnicodeDecodeError:
+        return path.read_text(encoding="latin-1"), "latin-1"
+
+
+def find_main_tex(project_dir: Path) -> str:
+    """Name of the root .tex (contains ``\\documentclass``, referenced by none)."""
+    texts = {path: _read_tex(path)[0] for path in project_dir.rglob("*.tex")}
+    referenced = {
+        Path(match.group(1).strip()).stem
+        for text in texts.values()
+        for match in re.finditer(r"\\(?:input|include)\s*\{([^}]+)\}", text)
+    }
+    roots = sorted(
+        path.name
+        for path, text in texts.items()
+        if path.parent == project_dir and "\\documentclass" in text and path.stem not in referenced
+    )
+    if not roots:
+        raise ValueError(f"no root .tex with \\documentclass found under {project_dir}")
+    if len(roots) > 1:
+        raise ValueError(f"multiple root .tex candidates: {', '.join(roots)}; pass --main")
+    return roots[0]
+
+
+def _run_cleaner(stage: Path) -> Path:
+    """Run arxiv_latex_cleaner on *stage*; return its ``_arXiv`` output folder."""
+    result = subprocess.run(
+        ["arxiv_latex_cleaner", str(stage)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"arxiv_latex_cleaner failed:\n{result.stderr.strip()}")
+    output = Path(f"{stage}_arXiv")
+    if not output.is_dir():
+        raise RuntimeError("arxiv_latex_cleaner produced no output folder")
+    return output
+
+
+def _flatten(clean_out: Path, main_name: str) -> None:
+    """Inline ``\\input``/``\\include`` with latexpand; drop leftover .tex files."""
+    flat_name = f"{main_name}.flat"
+    result = subprocess.run(
+        ["latexpand", "--output", flat_name, main_name],
+        cwd=clean_out,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"latexpand failed:\n{result.stderr.strip()}")
+    (clean_out / flat_name).replace(clean_out / main_name)
+    for tex in clean_out.rglob("*.tex"):
+        if tex.name != main_name:
+            tex.unlink()
+    for directory in sorted(
+        (p for p in clean_out.rglob("*") if p.is_dir()),
+        key=lambda p: len(p.parts),
+        reverse=True,
+    ):
+        if not any(directory.iterdir()):
+            directory.rmdir()
+
+
+def _apply_line_targets(main_path: Path, target: str) -> None:
+    """Enforce the target's line-number policy on the flattened main .tex."""
+    text, encoding = _read_tex(main_path)
+    state = linenumbers.read_state(text)
+    if state.aastex:
+        print(f"Document class: {state.document_class} (AASTeX)")
+    if target != "arxiv":
+        if not state.active:
+            raise ValueError(
+                "AAS submission requires line numbers: add the AASTeX 'linenumbers' "
+                "class option (or \\linenumbers)"
+            )
+        print("Line numbers: active (required for AAS).")
+        return
+    if not (state.active or state.package):
+        print("Line numbers: none (arXiv).")
+        return
+    text, removals = linenumbers.strip_linenos(text)
+    for removal in removals:
+        print(f"Line numbers (arXiv): {removal}")
+    if linenumbers.read_state(text).active:
+        raise RuntimeError("line numbers still active after stripping")
+    main_path.write_text(text, encoding=encoding)
+
+
+def _report_macros(main_path: Path, strip: bool) -> None:
+    """Report unused macro definitions; strip them when *strip* is set."""
+    text, encoding = _read_tex(main_path)
+    report = scan_unused(text)
+    if report.unparsed_heads:
+        print(f"Unused macros: {report.unparsed_heads} definition head(s) unparsed, ignored")
+    if report.csname_present:
+        print("Unused macros: \\csname present, stripping disabled (dynamic names)")
+    if not report.unused:
+        print("Unused macro definitions: none.")
+        return
+    print(f"Unused macro definitions: {', '.join(report.unused)}")
+    if strip and report.stripping_allowed:
+        main_path.write_text(strip_unused(text, report.unused), encoding=encoding)
+        print(f"Stripped {len(report.unused)} unused macro definition(s).")
+
+
+def _final_checks(out_dir: Path, main_name: str) -> None:
+    """Sanity-check the deliverable: one \\documentclass, size, no stray .bib."""
+    text, _ = _read_tex(out_dir / main_name)
+    count = len(re.findall(r"\\documentclass(?![A-Za-z])", text))
+    if count != 1:
+        raise RuntimeError(
+            f"flattened {main_name} has {count} \\documentclass statements (expected 1)"
+        )
+    total = sum(p.stat().st_size for p in out_dir.rglob("*") if p.is_file())
+    size_mb = total / 1024 / 1024
+    warning = (
+        "  WARNING: exceeds the 50 MB arXiv source limit" if total > ARXIV_SOURCE_LIMIT else ""
+    )
+    print(f"Output size: {size_mb:.1f} MB{warning}")
+    for bib in out_dir.rglob("*.bib"):
+        print(f"WARNING: {bib.relative_to(out_dir)} still present (arXiv builds from the .bbl)")
+
+
+def _strip_linenos_in_tree(root: Path) -> None:
+    """Apply the arXiv line-number strip to every .tex of the reference copy."""
+    for tex in root.rglob("*.tex"):
+        text, encoding = _read_tex(tex)
+        stripped, _ = linenumbers.strip_linenos(text)
+        if stripped != text:
+            tex.write_text(stripped, encoding=encoding)
+
+
+def _verify(stage: Path, out_dir: Path, stem: str, target: str) -> None:
+    """Compile original and flattened copies; their PDF word streams must match."""
+    print("Verifying: compiling original and flattened copies, comparing PDF text...")
+    if target == "arxiv":
+        _strip_linenos_in_tree(stage)
+    difference = diff_texts(
+        compile_and_extract(stage, stem),
+        compile_and_extract(out_dir, stem),
+    )
+    for artifact in out_dir.glob(f"{stem}.*"):
+        if artifact.suffix in BUILD_ARTIFACT_SUFFIXES:
+            artifact.unlink()
+    if difference is None:
+        print("Verify: PASS — flattened PDF text matches the original.")
+    else:
+        raise RuntimeError(f"Verify: FAIL — flattened PDF differs from the original.\n{difference}")
+
+
+def prepare_submission(
+    project_dir: str,
+    *,
+    output_dir: Optional[str] = None,
+    main_tex: Optional[str] = None,
+    target: str = DEFAULT_TARGET,
+    strip_unused: bool = False,
+    verify: bool = True,
+) -> None:
+    """Build the submission-ready copy of *project_dir*; see the module docstring."""
+    project = Path(project_dir).resolve()
+    if not project.is_dir():
+        raise ValueError(f"project directory not found: {project_dir}")
+    output = Path(output_dir).resolve() if output_dir else project.parent / f"{project.name}_submit"
+    if output == project or project in output.parents:
+        raise ValueError("output directory must be outside the project directory")
+    main_name = Path(main_tex or find_main_tex(project)).name
+    stem = Path(main_name).stem
+
+    with tempfile.TemporaryDirectory(prefix="tex_tool-submit-") as tmpdir:
+        stage = Path(tmpdir) / "project"
+        shutil.copytree(project, stage)
+        if not (stage / f"{stem}.bbl").exists():
+            raise ValueError(
+                f"no {stem}.bbl next to {main_name}: compile the project first — "
+                "the submission ships the .bbl, not the .bib"
+            )
+        for artifact in stage.glob(f"{stem}.*"):
+            if artifact.suffix in BUILD_ARTIFACT_SUFFIXES:
+                artifact.unlink()
+
+        print(f"Running arxiv_latex_cleaner on a copy of {project} ...")
+        clean_out = _run_cleaner(stage)
+        print(f"Flattening with latexpand ({main_name}) ...")
+        _flatten(clean_out, main_name)
+        _apply_line_targets(clean_out / main_name, target)
+        _report_macros(clean_out / main_name, strip_unused)
+
+        if output.exists():
+            shutil.rmtree(output)
+        shutil.move(str(clean_out), str(output))
+        _final_checks(output, main_name)
+        if verify:
+            _verify(stage, output, stem, target)
+
+    print(f"Submission-ready copy: {output}")
+    for path in sorted(p.relative_to(output).as_posix() for p in output.rglob("*")):
+        print(f"  {path}")
+
+
+def add_subparser(subparsers: argparse._SubParsersAction) -> None:
+    """Register the ``submit`` subcommand on *subparsers*."""
+    parser = subparsers.add_parser(COMMAND, help=COMMAND_HELP)
+    parser.add_argument("project_dir", help="LaTeX project directory (never modified)")
+    parser.add_argument(
+        "-o",
+        "--output",
+        help="output directory (default: <project>_submit next to the project)",
+    )
+    parser.add_argument(
+        "--main",
+        metavar="FILE",
+        help="root .tex file name inside the project (auto-detected when omitted)",
+    )
+    parser.add_argument(
+        "--target",
+        choices=("arxiv", "aas"),
+        default=DEFAULT_TARGET,
+        help="submission target: arxiv strips line numbers, aas requires them",
+    )
+    parser.add_argument(
+        "--strip-unused-macros",
+        action="store_true",
+        help="strip the reported unused macro definitions from the flattened file",
+    )
+    parser.add_argument(
+        "--no-verify",
+        action="store_true",
+        help="skip the compile-and-compare check of the flattened output",
+    )
+    parser.set_defaults(func=run)
+
+
+def run(args: argparse.Namespace) -> None:
+    """Handle ``submit``: build the submission-ready copy."""
+    prepare_submission(
+        args.project_dir,
+        output_dir=args.output,
+        main_tex=args.main,
+        target=args.target,
+        strip_unused=args.strip_unused_macros,
+        verify=not args.no_verify,
+    )

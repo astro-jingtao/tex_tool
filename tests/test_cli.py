@@ -11,6 +11,7 @@ class TestTree:
             ["bib", "rename", "refs.bib", "a", "b"],
             ["bib", "search", "quasar"],
             ["clean", "main.tex"],
+            ["submit", str(tmp_path)],
             ["dict", "merge", "a.txt", "b.txt"],
             ["dict", "new-command", "-i", "nc.tex"],
             ["abstract", "main.tex"],

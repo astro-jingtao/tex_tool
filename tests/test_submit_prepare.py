@@ -1,0 +1,289 @@
+"""Tests for the submit pipeline with the external CLIs faked."""
+
+from pathlib import Path
+import shutil
+import subprocess as real_subprocess
+
+import pytest
+
+from tex_tool.cli import main
+from tex_tool.submit.prepare import find_main_tex, prepare_submission
+
+MAIN_TEX = (
+    "\\documentclass[linenumbers]{aastex631}\n"
+    "% TODO secret note\n"
+    "\\newcommand{\\unused}{X}\n"
+    "\\newcommand{\\keepme}{K}\n"
+    "\\usepackage{graphicx}\n"
+    "\\begin{document}\n"
+    "\\input{sec/intro}\n"
+    "\\keepme\n"
+    "\\includegraphics{figs/fig1.pdf}\n"
+    "\\bibliography{refs}\n"
+    "\\end{document}\n"
+)
+
+
+def make_project(tmp_path: Path, *, lineno: bool = True) -> Path:
+    """A miniature AASTeX-style project tree (compilability not required here)."""
+    project = tmp_path / "paper"
+    (project / "sec").mkdir(parents=True)
+    (project / "figs").mkdir()
+    head = MAIN_TEX if lineno else MAIN_TEX.replace("[linenumbers]", "", 1)
+    (project / "main.tex").write_text(head, encoding="utf-8")
+    (project / "sec" / "intro.tex").write_text("Intro content.\n", encoding="utf-8")
+    (project / "figs" / "fig1.pdf").write_bytes(b"%PDF-fake-original")
+    (project / "refs.bib").write_text(
+        "@article{doe2020,\n author = {Doe, J.},\n title = {Probe},\n year = {2020},\n}\n",
+        encoding="utf-8",
+    )
+    (project / "main.bbl").write_text(
+        "\\begin{thebibliography}{1}\n\\bibitem{doe2020} Doe.\\end{thebibliography}\n",
+        encoding="utf-8",
+    )
+    (project / "main.pdf").write_bytes(b"stale build artifact")
+    (project / "draft_notes.tex").write_text("% scratch, never referenced\n", encoding="utf-8")
+    return project
+
+
+class FakeExternals:
+    """Fakes arxiv_latex_cleaner (comment strip, .bib drop) and latexpand."""
+
+    def run(self, cmd: list[str], **kwargs: str) -> real_subprocess.CompletedProcess:
+        if cmd[0] == "arxiv_latex_cleaner":
+            stage = Path(cmd[1])
+            out = Path(f"{stage}_arXiv")
+            out.mkdir()
+            shutil.copytree(stage / "sec", out / "sec")
+            shutil.copytree(stage / "figs", out / "figs")
+            for name in ("main.tex", "main.bbl", "draft_notes.tex"):
+                shutil.copy2(stage / name, out / name)
+            text = (
+                (out / "main.tex").read_text(encoding="utf-8").replace("% TODO secret note\n", "")
+            )
+            (out / "main.tex").write_text(text, encoding="utf-8")
+            return real_subprocess.CompletedProcess(cmd, 0, "", "")
+        if cmd[0] == "latexpand":
+            cwd = Path(kwargs["cwd"])
+            main_text = (cwd / "main.tex").read_text(encoding="utf-8")
+            intro = (cwd / "sec" / "intro.tex").read_text(encoding="utf-8")
+            flat = main_text.replace("\\input{sec/intro}", intro)
+            (cwd / cmd[cmd.index("--output") + 1]).write_text(flat, encoding="utf-8")
+            return real_subprocess.CompletedProcess(cmd, 0, "", "")
+        raise AssertionError(f"unexpected external call: {cmd}")
+
+
+@pytest.fixture
+def fake_externals(monkeypatch: pytest.MonkeyPatch) -> FakeExternals:
+    fake = FakeExternals()
+    monkeypatch.setattr("tex_tool.submit.prepare.subprocess.run", fake.run)
+    return fake
+
+
+class TestPrepare:
+    def test_arxiv_pipeline(
+        self, tmp_path: Path, fake_externals: FakeExternals, capsys: pytest.CaptureFixture
+    ) -> None:
+        project = make_project(tmp_path)
+        before = {
+            p.relative_to(project).as_posix(): (p.read_bytes() if p.is_file() else None)
+            for p in project.rglob("*")
+        }
+        out = tmp_path / "paper_submit"
+
+        prepare_submission(str(project), output_dir=str(out), verify=False)
+
+        assert sorted(p.relative_to(out).as_posix() for p in out.rglob("*")) == [
+            "figs",
+            "figs/fig1.pdf",
+            "main.bbl",
+            "main.tex",
+        ]
+        flat = (out / "main.tex").read_text(encoding="utf-8")
+        assert "TODO" not in flat
+        assert "Intro content." in flat
+        assert "\\input{" not in flat
+        assert "linenumbers" not in flat
+        assert "\\bibliography{refs}" in flat
+        assert (out / "figs" / "fig1.pdf").read_bytes() == b"%PDF-fake-original"
+        captured = capsys.readouterr()
+        assert "Unused macro definitions: unused" in captured.out
+        assert "Line numbers (arXiv)" in captured.out
+
+        after = {
+            p.relative_to(project).as_posix(): (p.read_bytes() if p.is_file() else None)
+            for p in project.rglob("*")
+        }
+        assert after == before
+
+    def test_strip_unused_macros(self, tmp_path: Path, fake_externals: FakeExternals) -> None:
+        project = make_project(tmp_path)
+        out = tmp_path / "paper_submit"
+
+        prepare_submission(str(project), output_dir=str(out), strip_unused=True, verify=False)
+
+        flat = (out / "main.tex").read_text(encoding="utf-8")
+        assert "\\newcommand{\\unused}{X}" not in flat
+        assert "\\newcommand{\\keepme}{K}" in flat
+
+    def test_aas_requires_line_numbers(self, tmp_path: Path, fake_externals: FakeExternals) -> None:
+        project = make_project(tmp_path, lineno=False)
+
+        with pytest.raises(ValueError, match="requires line numbers"):
+            prepare_submission(
+                str(project), output_dir=str(tmp_path / "o"), target="aas", verify=False
+            )
+
+    def test_aas_keeps_line_numbers(self, tmp_path: Path, fake_externals: FakeExternals) -> None:
+        project = make_project(tmp_path)
+        out = tmp_path / "o"
+
+        prepare_submission(str(project), output_dir=str(out), target="aas", verify=False)
+
+        flat = (out / "main.tex").read_text(encoding="utf-8")
+        assert "[linenumbers]" in flat
+
+    def test_missing_bbl_is_an_error(self, tmp_path: Path, fake_externals: FakeExternals) -> None:
+        project = make_project(tmp_path)
+        (project / "main.bbl").unlink()
+
+        with pytest.raises(ValueError, match="\\.bbl"):
+            prepare_submission(str(project), output_dir=str(tmp_path / "o"), verify=False)
+
+    def test_output_inside_project_is_refused(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        project = make_project(tmp_path)
+
+        with pytest.raises(ValueError, match="outside the project"):
+            prepare_submission(str(project), output_dir=str(project / "out"), verify=False)
+
+    def test_multiple_roots_need_main(self, tmp_path: Path, fake_externals: FakeExternals) -> None:
+        project = make_project(tmp_path)
+        (project / "other_root.tex").write_text("\\documentclass{article}\n", encoding="utf-8")
+
+        with pytest.raises(ValueError, match="multiple root"):
+            prepare_submission(str(project), output_dir=str(tmp_path / "o"), verify=False)
+
+    def test_verify_pass_cleans_artifacts(
+        self,
+        tmp_path: Path,
+        fake_externals: FakeExternals,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture,
+    ) -> None:
+        project = make_project(tmp_path)
+        out = tmp_path / "o"
+        monkeypatch.setattr(
+            "tex_tool.submit.prepare.compile_and_extract", lambda *_args, **_kw: "same words"
+        )
+
+        prepare_submission(str(project), output_dir=str(out))
+
+        assert not (out / "main.pdf").exists()
+        assert not (out / "main.aux").exists()
+        assert "Verify: PASS" in capsys.readouterr().out
+
+    def test_verify_fail_raises(
+        self,
+        tmp_path: Path,
+        fake_externals: FakeExternals,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        project = make_project(tmp_path)
+        out = tmp_path / "o"
+
+        def fake_extract(dir_path, _stem, *, out=out):
+            return "reference words" if Path(dir_path) != out else "flat words"
+
+        monkeypatch.setattr("tex_tool.submit.prepare.compile_and_extract", fake_extract)
+
+        with pytest.raises(RuntimeError, match="Verify: FAIL"):
+            prepare_submission(str(project), output_dir=str(out))
+
+
+class TestFindMainTex:
+    def test_single_root(self, tmp_path: Path) -> None:
+        project = make_project(tmp_path)
+        assert find_main_tex(project) == "main.tex"
+
+    def test_referenced_root_is_not_a_root(self, tmp_path: Path) -> None:
+        project = make_project(tmp_path)
+        (project / "part.tex").write_text(
+            "\\input{main}\n\\documentclass{article}\n", encoding="utf-8"
+        )
+        # main.tex is referenced from part.tex now: part.tex is the only root.
+        assert find_main_tex(project) == "part.tex"
+
+
+class TestSubmitCli:
+    def test_cli_end_to_end_with_fakes(
+        self, tmp_path: Path, fake_externals: FakeExternals, capsys: pytest.CaptureFixture
+    ) -> None:
+        project = make_project(tmp_path)
+        out = tmp_path / "paper_submit"
+
+        main(["submit", str(project), "-o", str(out), "--no-verify", "--strip-unused-macros"])
+
+        flat = (out / "main.tex").read_text(encoding="utf-8")
+        assert "\\newcommand{\\unused}{X}" not in flat
+        assert "Submission-ready copy" in capsys.readouterr().out
+
+
+def _live_tools_present() -> bool:
+    return all(
+        shutil.which(tool) for tool in ("arxiv_latex_cleaner", "latexpand", "pdflatex", "pdftotext")
+    )
+
+
+@pytest.mark.skipif(
+    not _live_tools_present(), reason="TeX toolchain not installed; live test skipped"
+)
+class TestSubmitLive:
+    def test_full_pipeline_on_article_project(self, tmp_path: Path) -> None:
+        article = tmp_path / "figsrc" / "fig.tex"
+        article.parent.mkdir()
+        article.write_text("\\documentclass{article}\\begin{document}x\\end{document}\n")
+        real_subprocess.run(
+            ["pdflatex", "-interaction=nonstopmode", "-halt-on-error", "fig.tex"],
+            cwd=article.parent,
+            check=True,
+            capture_output=True,
+        )
+
+        project = tmp_path / "live"
+        (project / "sec").mkdir(parents=True)
+        (project / "figs").mkdir()
+        (project / "main.tex").write_text(
+            "\\documentclass{article}\n"
+            "\\usepackage{graphicx}\n"
+            "\\usepackage{lineno}\n"
+            "\\linenumbers\n"
+            "\\newcommand{\\deadmacro}{z}\n"
+            "\\begin{document}\n"
+            "\\input{sec/intro}\n"
+            "\\includegraphics{figs/fig.pdf}\n"
+            "\\bibliography{refs}\n"
+            "\\end{document}\n",
+            encoding="utf-8",
+        )
+        (project / "sec" / "intro.tex").write_text("Hello intro.\n", encoding="utf-8")
+        shutil.copy2(article.parent / "fig.pdf", project / "figs" / "fig.pdf")
+        (project / "refs.bib").write_text(
+            "@article{doe2020,\n author = {Doe, J.},\n title = {Probe},\n year = {2020},\n}\n",
+            encoding="utf-8",
+        )
+        (project / "main.bbl").write_text(
+            "\\begin{thebibliography}{1}\n\\bibitem{doe2020} J.~Doe. Probe. 2020.\n"
+            "\\end{thebibliography}\n",
+            encoding="utf-8",
+        )
+
+        out = tmp_path / "live_submit"
+        prepare_submission(str(project), output_dir=str(out), strip_unused=True)
+
+        flat = (out / "main.tex").read_text(encoding="utf-8")
+        assert "lineno" not in flat
+        assert "\\deadmacro" not in flat
+        assert "Hello intro." in flat
+        assert not list(out.rglob("*.bib"))
