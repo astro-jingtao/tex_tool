@@ -1,15 +1,15 @@
 ---
 name: tex-tool
-description: Use the tex-tool CLI for TeX, BibTeX, and LTeX chores — merge or dedupe .bib files, add BibTeX entries by SciX/ADS bibcode, rename or search entries, normalize all entry keys to a Name-Year-Keywords convention, clean arXiv LaTeX, extract an arXiv-ready abstract, and manage LTeX dictionaries. Use when a task mentions .bib files, bibcodes, tex-tool commands, arxiv_latex_cleaner, LTeX dictionaries or settings, or preparing LaTeX for arXiv submission.
+description: Use the tex-tool CLI for TeX, BibTeX, and LTeX chores — merge or dedupe .bib files, add BibTeX entries by SciX/ADS bibcode, rename or search entries, normalize all entry keys to a Name-Year-Keywords convention, clean arXiv LaTeX, prepare a flattened submission-ready arXiv/AAS copy with compile verification, extract an arXiv-ready abstract, and manage LTeX dictionaries. Use when a task mentions .bib files, bibcodes, tex-tool commands, arxiv_latex_cleaner, LTeX dictionaries or settings, or preparing LaTeX for arXiv or AAS submission.
 ---
 
 # tex-tool CLI
 
 ## Role
 
-Drive the installed `tex-tool` CLI — the `tex_tool` Python package — for TeX, BibTeX, and LTeX chores. One entry point, `tex-tool <group> <command> ...`: the groups `bib` and `dict`, plus the top-level `clean` and `abstract`. Only `bib add --scix` touches the network.
+Drive the installed `tex-tool` CLI — the `tex_tool` Python package — for TeX, BibTeX, and LTeX chores. One entry point, `tex-tool <group> <command> ...`: the groups `bib` and `dict`, plus the top-level `clean`, `abstract`, and `submit`. Only `bib add --scix` touches the network.
 
-Verify before first use in a session: `tex-tool --help` runs (the package is installed and importable). `tex-tool clean` additionally needs the external `arxiv_latex_cleaner` CLI on PATH.
+Verify before first use in a session: `tex-tool --help` runs (the package is installed and importable). `tex-tool clean` and `tex-tool submit` additionally need the external `arxiv_latex_cleaner` CLI on PATH; `submit` also needs `latexpand`, and its verification step needs `pdflatex` plus `pdftotext`.
 
 To make this skill available to Claude Code on a machine, run `python -m tex_tool.skills` and follow the printed deployment guide.
 
@@ -20,7 +20,7 @@ To make this skill available to Claude Code on a machine, run `python -m tex_too
 | Command | Effect |
 | --- | --- |
 | `tex-tool bib merge [-f FOLDER] [-o OUTPUT] [-r REPORT] [--remove-same-doi]` | Merge every `.bib` in FOLDER (default `files`) into OUTPUT (default `merged.bib`), dedupe by entry key, and write a report to REPORT (default `report.txt`). `--remove-same-doi` additionally drops entries that share a DOI. |
-| `tex-tool bib add BIB_FILE (--scix BIBCODE \| --file SOURCE.bib) [--rename NEW_KEY] [--token TOKEN] [--api-base URL]` | Append entries to BIB_FILE as raw BibTeX text — existing formatting and comments are preserved; the file is created when missing. `--rename` requires exactly one incoming entry. |
+| `tex-tool bib add BIB_FILE (--scix BIBCODE \| --file SOURCE.bib) [--rename NEW_KEY \| --autokey] [--words N] [--token TOKEN] [--api-base URL]` | Append entries to BIB_FILE as raw BibTeX text — existing formatting and comments are preserved; the file is created when missing. `--rename` requires exactly one incoming entry. `--autokey` (mutually exclusive with `--rename`) generates incoming keys as `{FirstAuthorLast}{Year}_{Keywords}` using the `bib autokey` convention, resolving collisions against keys already in BIB_FILE and inside the batch; `--words N` (default 3) sets the keyword length. Entries lacking author, year, or title words keep their incoming key. |
 | `tex-tool bib rename BIB_FILE OLD_KEY NEW_KEY` | Patch only the `@type{key,` header; every other byte of the file is untouched. |
 | `tex-tool bib dedupe BIB_FILE [--dry-run]` | Remove entries whose DOI duplicates an earlier entry's (case/prefix-normalized), in place, keeping the first of each group; only the removed entries' text blocks are cut, so formatting and comments elsewhere survive byte for byte. `--dry-run` prints the plan without writing. |
 | `tex-tool bib autokey BIB_FILE [--words N] [--dry-run]` | Rename every entry key in place to `{FirstAuthorLast}{Year}_{Keywords}`: first author's last name (braces stripped, LaTeX accents ASCII-folded, trailing Collaboration/Team/Group dropped), four-digit year, underscore, then the first N significant title words in PascalCase (default 3; stopwords and roman-numeral series numbers skipped). Collisions extend the keywords, then letter the year (`Smith2020a_...`). Only the `@type{key,` heads are patched; keys already in the convention are untouched, so re-running is a no-op. Entries missing author/year/title words are skipped with a printed reason. |
@@ -43,6 +43,21 @@ To make this skill available to Claude Code on a machine, run `python -m tex_too
 | `tex-tool clean INPUT.tex [-o OUTPUT] [--keep-newlines]` | Run `arxiv_latex_cleaner` on a temp copy of INPUT; output defaults to `<stem>_cleaned.tex` beside the input. Blank-line runs of 3 or more collapse to one unless `--keep-newlines` is given. |
 | `tex-tool abstract INPUT.tex [-o OUTPUT]` | Extract the `abstract` environment as arXiv-compatible plain text (preamble macro expansion, font-command conversion, special-character replacement). Default prints to stdout. |
 
+## submit — submission-ready project copy
+
+`tex-tool submit PROJECT_DIR [-o OUTPUT] [--main FILE] [--target {arxiv,aas}] [--strip-unused-macros] [--no-verify]`
+
+Builds a flattened, submission-ready copy of a whole LaTeX project. The original project is never modified — every step runs on a temp copy:
+
+1. `arxiv_latex_cleaner` removes comments, drops unreferenced files and the `.bib`, and copies figures at their original resolution (no downsizing).
+2. `latexpand` inlines `\input`/`\include` into the single main `.tex`; leftover `.tex` files and emptied directories are removed.
+3. The `.bbl` ships next to the flattened file, so the copy compiles without bibtex exactly like the original — a `<stem>.bbl` must already exist next to the main file (compile the project first), otherwise the command refuses to run.
+4. Line numbers by target: `--target arxiv` (default) strips every lineno mechanism (AASTeX `linenumbers` class option, `lineno` package, `\linenumbers`); `--target aas` refuses to run unless line numbers are active.
+5. Unused macro definitions (`\newcommand` family and `\def`) are reported; `--strip-unused-macros` removes them — any occurrence of the name outside its own definition counts as a use, and `\csname` anywhere disables stripping.
+6. Unless `--no-verify`: the original and the flattened copy are each compiled fresh (two `pdflatex` passes) and their `pdftotext` word streams must match; a zero-page compile counts as failure. Compile artifacts are removed from the deliverable afterwards.
+
+The root `.tex` is auto-detected (contains `\documentclass`, referenced by no other `.tex`); when several candidates exist the command names them and asks for `--main`. OUTPUT defaults to `<project>_submit` next to the project and must lie outside the project. The final size is printed with a warning above the 50 MB arXiv source limit.
+
 ## dict — LTeX support files
 
 | Command | Effect |
@@ -52,8 +67,9 @@ To make this skill available to Claude Code on a machine, run `python -m tex_too
 
 # Limits
 
-- The skill drives the CLI. Module-level detail — parsing internals, the abstract pipeline's exact conversion rules — lives in the tex_tool repository's README; consult it before extending the package, not before using the CLI.
+- The skill drives the CLI. Module-level detail — parsing internals, the submit pipeline's exact steps, the abstract pipeline's exact conversion rules — lives in the tex_tool repository's README; consult it before extending the package, not before using the CLI.
 - No command edits entry field values: `rename` and `autokey` touch only keys, `add` only appends, `dedupe` only deletes whole duplicate entries.
+- `submit` reads and writes `.tex` as UTF-8 with a latin-1 fallback; documents in other encodings need converting first.
 
 # Supporting Files
 

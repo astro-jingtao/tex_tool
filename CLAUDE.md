@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project overview
 
-`tex_tool` is a small Python library packaged as `tex_tool` with four CLI entry points for TeX, BibTeX, and LTeX workflows. It uses a `src/` layout and setuptools with `pyproject.toml`; the agent-skill tree ships as package data from `src/tex_tool/skills/` (`[tool.setuptools.package-data]` in `pyproject.toml`).
+`tex_tool` is a small Python library packaged as `tex_tool` with one console script (`tex-tool`) whose subcommand tree covers TeX, BibTeX, LTeX, and submission-preparation workflows. It uses a `src/` layout and setuptools with `pyproject.toml`; the agent-skill tree ships as package data from `src/tex_tool/skills/` (`[tool.setuptools.package-data]` in `pyproject.toml`). Usage detail lives in @README.md; this file keeps the agent-facing map.
 
 ## Commands
 
@@ -38,6 +38,7 @@ tex-tool bib add --help
 - `bib/autokey.py` — batch key normalization to `{FirstAuthorLast}{Year}_{Keywords}` (LaTeX accents folded, collaboration words dropped, PascalCase title keywords, collision extension + year letters); patches only entry heads.
 - `bib/scix.py` — request layer for the SciX/ADS export API: `export_bibtex(bibcode, token)` fetches one record. The only module that imports urllib; token comes from `--token` or env `SCIX_TOKEN`.
 - `clean/comments.py` — wraps the external `arxiv_latex_cleaner` CLI (must be installed separately). Copies the input `.tex` to a temp directory, runs the cleaner, then optionally collapses 3+ consecutive blank lines to one. The subcommand takes a positional `input` argument (not `-i`).
+- `submit/` — the submission-preparation pipeline (`tex-tool submit`), one module per step: `prepare.py` orchestrates on a temp copy of the project (original untouched) and owns the CLI; `linenumbers.py` detects/strips lineno mechanisms (AASTeX class option, `lineno` package, `\linenumbers`) per `--target arxiv|aas`; `macros.py` conservatively detects (and with `--strip-unused-macros` removes) unused `\newcommand`-family and `\def` definitions; `verify.py` fresh-compiles with `pdflatex` and compares `pdftotext` word streams (a zero-page rc-0 compile is failure). External CLIs: `arxiv_latex_cleaner`, `latexpand`, `pdflatex`, `pdftotext`.
 - `abstract/extract.py` — extracts the `\begin{abstract}...\end{abstract}` block from a `.tex` file and converts it to arXiv-compatible plain text (macro expansion, font-command conversion, special-character replacement).
 - `ltex/combine_dict.py` — merges two LTeX dictionary files by line-wise set union. Takes two positional arguments for the input files.
 - `ltex/new_command_to_setting.py` — parses `\newcommand{...}{...}` lines from a `.tex` file and writes a JSON settings file mapping each command name to `"dummy"` (a placeholder that LTeX requires).
@@ -48,10 +49,11 @@ tex-tool bib add --help
 | Command | Module |
 |---|---|
 | `tex-tool bib merge` | `tex_tool.bib.merge_bib` |
-| `tex-tool bib add` / `bib rename` / `bib search` | `tex_tool.bib.entry_ops` |
+| `tex-tool bib add` (with `--rename`/`--autokey`) / `bib rename` / `bib search` | `tex_tool.bib.entry_ops` |
 | `tex-tool bib dedupe` | `tex_tool.bib.dedupe` |
 | `tex-tool bib autokey` | `tex_tool.bib.autokey` |
 | `tex-tool clean` | `tex_tool.clean.comments` |
+| `tex-tool submit` | `tex_tool.submit.prepare` |
 | `tex-tool dict merge` | `tex_tool.ltex.combine_dict` |
 | `tex-tool dict new-command` | `tex_tool.ltex.new_command_to_setting` |
 | `tex-tool abstract` | `tex_tool.abstract.extract` |
@@ -61,4 +63,5 @@ tex-tool bib add --help
 - Every feature module follows the same structure: core logic functions → `COMMAND`/`COMMAND_HELP` constants → `add_subparser(subparsers)` (registers the subcommand, calls `parser.set_defaults(func=run)`) → `run(args)`. The only dispatch lives in `tex_tool.cli:main(argv)`; tests exercise the CLI via `main(["bib", "merge", ...])` without subprocess.
 - Tests live in `tests/` with one file per module (`TestMergeBib`, `TestEntryOps`, `TestComments`, etc.). Tests use `tmp_path` for temp files and `capsys` for stdout/stderr capture — standard pytest fixtures, no custom conftest.
 - Default values for CLI arguments are module-level constants (e.g., `DEFAULT_BIB_FOLDER`, `DEFAULT_REMOVE_SAME_DOI`, `SCIX_API_BASE`).
-- Network boundary: only `bib/scix.py` talks to the network. Tests always mock `export_bibtex` — the suite never hits SciX; the one live test self-skips unless `SCIX_TOKEN` is set.
+- Network boundary: only `bib/scix.py` talks to the network. Tests always mock `export_bibtex` — the suite never hits SciX; the one live test self-skips unless `SCIX_TOKEN` is set. External CLI wrappers (`clean`, `submit`) are faked in tests; `submit`'s live integration test self-skips unless the whole toolchain (`arxiv_latex_cleaner`, `latexpand`, `pdflatex`, `pdftotext`) is on PATH.
+- Command sync: every change that adds or alters a CLI command updates, in the same commit, the README section, the shipped skill (`src/tex_tool/skills/tex-tool/skill/SKILL.md` plus its `CHANGELOG.md`, and `meta.yaml` when the external dependencies change), and this file's architecture map and command table.

@@ -2,6 +2,15 @@
 
 Notable changes, newest first.
 
+## 2026-11-03
+
+### Added
+- `tex-tool submit PROJECT_DIR [-o OUTPUT] [--main FILE] [--target {arxiv,aas}] [--strip-unused-macros] [--no-verify]`: flattened, submission-ready project copy — arxiv_latex_cleaner + latexpand pipeline on a temp copy, .bbl shipped instead of .bib, figures at original resolution, target-specific line-number handling, unused-macro report/strip, and a compile-and-compare verification of the flattened copy against the original.
+- `bib add --autokey [--words N]`: generate incoming entry keys with the autokey convention, collision-aware against the target file and the batch.
+
+### Changed
+- External CLIs: `submit` additionally needs `latexpand` on PATH (and `pdflatex` + `pdftotext` for its verification step); `arxiv_latex_cleaner` now serves `clean` and `submit`.
+
 ## 2026-10-26
 
 ### Added

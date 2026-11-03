@@ -4,7 +4,16 @@ requires:
     note: the tex_tool package's console script — install the package from this repository (pip install -e . at the repo root, or pip install from its git URL); every command goes through it
   - kind: cli
     name: arxiv_latex_cleaner
-    note: external PyPI CLI (pip install arxiv-latex-cleaner); needed only for `tex-tool clean`
+    note: external PyPI CLI (pip install arxiv-latex-cleaner); needed for `tex-tool clean` and `tex-tool submit`
+  - kind: cli
+    name: latexpand
+    note: ships with TeX Live; needed for `tex-tool submit` (flattens \input/\include)
+  - kind: cli
+    name: pdflatex
+    note: ships with any TeX distribution; needed for `tex-tool submit` verification unless --no-verify is passed
+  - kind: cli
+    name: pdftotext
+    note: poppler utilities (scoop/brew install poppler); needed for `tex-tool submit` verification unless --no-verify is passed
 notes:
   - The skill tree ships as package data inside tex_tool; locate the installed copy with `python -m tex_tool.skills` and deploy per its SKILL-DEPLOY.md.
   - The tex-tool bib add --scix command needs a SciX/ADS token at use time — pass --token or set SCIX_TOKEN; nothing to provision at deploy time.
