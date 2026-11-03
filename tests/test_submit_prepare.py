@@ -169,13 +169,38 @@ class TestPrepare:
         with pytest.raises(ValueError, match="\\.bbl"):
             prepare_submission(str(project), output_dir=str(tmp_path / "o"), verify=False)
 
-    def test_output_inside_project_is_refused(
+    def test_default_output_is_timestamped_submit_dir(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+
+        prepare_submission(str(project), verify=False)
+
+        runs = list((project / "submit").iterdir())
+        assert len(runs) == 1
+        assert (runs[0] / "main.tex").is_file()
+        assert (runs[0] / ".gitignore").read_text(encoding="utf-8") == "*\n"
+
+    def test_rerun_ignores_previous_submit_outputs(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        prepare_submission(str(project), verify=False)
+        old_run = next((project / "submit").iterdir())
+        old_run.rename(project / "submit" / "20200101-000000")  # distinct timestamp
+
+        prepare_submission(str(project), verify=False)  # must not see the old main.tex
+
+        assert len(list((project / "submit").iterdir())) == 2
+        assert (project / "submit" / "20200101-000000" / "main.tex").is_file()
+
+    def test_output_equal_to_project_is_refused(
         self, tmp_path: Path, fake_externals: FakeExternals
     ) -> None:
         project = make_project(tmp_path)
 
-        with pytest.raises(ValueError, match="outside the project"):
-            prepare_submission(str(project), output_dir=str(project / "out"), verify=False)
+        with pytest.raises(ValueError, match="must not be the project"):
+            prepare_submission(str(project), output_dir=str(project), verify=False)
 
     def test_multiple_roots_need_main(self, tmp_path: Path, fake_externals: FakeExternals) -> None:
         project = make_project(tmp_path)

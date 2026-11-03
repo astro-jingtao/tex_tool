@@ -26,6 +26,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from typing import Optional
 
 from tex_tool.submit import linenumbers
@@ -43,6 +44,7 @@ COMMAND = "submit"
 COMMAND_HELP = "Prepare a flattened, submission-ready copy of a LaTeX project"
 
 DEFAULT_TARGET = "arxiv"
+DEFAULT_SUBMIT_DIRNAME = "submit"
 ARXIV_SOURCE_LIMIT = 50 * 1024 * 1024  # bytes; arXiv hard limit on source size
 
 
@@ -54,9 +56,17 @@ def _read_tex(path: Path) -> tuple[str, str]:
         return path.read_text(encoding="latin-1"), "latin-1"
 
 
-def find_main_tex(project_dir: Path) -> str:
-    """Name of the root .tex (contains ``\\documentclass``, referenced by none)."""
-    texts = {path: _read_tex(path)[0] for path in project_dir.rglob("*.tex")}
+def find_main_tex(project_dir: Path, excluded: Optional[set[Path]] = None) -> str:
+    """Name of the root .tex (contains ``\\documentclass``, referenced by none).
+
+    Paths under *excluded* directories (e.g. previous submit outputs) are
+    invisible to the search.
+    """
+    excluded = excluded or set()
+    candidates = [
+        path for path in project_dir.rglob("*.tex") if not any(d in path.parents for d in excluded)
+    ]
+    texts = {path: _read_tex(path)[0] for path in candidates}
     referenced = {
         Path(match.group(1).strip()).stem
         for text in texts.values()
@@ -250,6 +260,29 @@ def _process_copy(
     _report_macros(clean_out / main_name, strip_unused)
 
 
+def _excluded_dirs(project: Path, output: Path) -> set[Path]:
+    """Project paths the staging copy and root detection must never see.
+
+    The default ``submit/`` output root (it may hold older timestamped
+    outputs) and, when the output sits inside the project, the output path
+    itself — neither belongs in a new submission copy.
+    """
+    excluded = {project / DEFAULT_SUBMIT_DIRNAME}
+    if project in output.parents:
+        excluded.add(output)
+    return excluded
+
+
+def _stage_copy(project: Path, stage: Path, excluded: set[Path]) -> None:
+    """Copy *project* to *stage*, skipping the excluded directories."""
+
+    def ignore(directory: str, names: list[str]) -> list[str]:
+        base = Path(directory)
+        return [name for name in names if (base / name) in excluded]
+
+    shutil.copytree(project, stage, ignore=ignore)
+
+
 def prepare_submission(
     project_dir: str,
     *,
@@ -264,15 +297,19 @@ def prepare_submission(
     project = Path(project_dir).resolve()
     if not project.is_dir():
         raise ValueError(f"project directory not found: {project_dir}")
-    output = Path(output_dir).resolve() if output_dir else project.parent / f"{project.name}_submit"
-    if output == project or project in output.parents:
-        raise ValueError("output directory must be outside the project directory")
-    main_name = Path(main_tex or find_main_tex(project)).name
+    timestamp = time.strftime("%Y%m%d-%H%M%S")
+    output = (
+        Path(output_dir).resolve() if output_dir else project / DEFAULT_SUBMIT_DIRNAME / timestamp
+    )
+    if output == project:
+        raise ValueError("output directory must not be the project directory itself")
+    excluded = _excluded_dirs(project, output)
+    main_name = Path(main_tex or find_main_tex(project, excluded)).name
     stem = Path(main_name).stem
 
     with tempfile.TemporaryDirectory(prefix="tex_tool-submit-") as tmpdir:
         stage = Path(tmpdir) / "project"
-        shutil.copytree(project, stage)
+        _stage_copy(project, stage, excluded)
         if not (stage / f"{stem}.bbl").exists():
             raise ValueError(
                 f"no {stem}.bbl next to {main_name}: compile the project first — "
@@ -288,7 +325,10 @@ def prepare_submission(
 
         if output.exists():
             shutil.rmtree(output)
+        output.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(clean_out), str(output))
+        if project in output.parents:
+            (output / ".gitignore").write_text("*\n", encoding="utf-8")
         _final_checks(output, main_name)
         if verify:
             _verify(project, stage, output, stem)
@@ -305,7 +345,7 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> None:
     parser.add_argument(
         "-o",
         "--output",
-        help="output directory (default: <project>_submit next to the project)",
+        help="output directory (default: <project>/submit/<timestamp>, git-ignored)",
     )
     parser.add_argument(
         "--main",
