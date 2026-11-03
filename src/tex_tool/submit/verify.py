@@ -109,7 +109,7 @@ def _substitute_args(args: list) -> Optional[tuple[str, ...]]:
     return tuple(substituted)
 
 
-def resolve_compile_recipe(project_dir: Path, stem: str) -> tuple[tuple[CompileStep, ...], str]:
+def resolve_compile_recipe(project_dir: Path) -> tuple[tuple[CompileStep, ...], str]:
     """Compile method for *project_dir*: VSCode recipe when usable, else default.
 
     Returns the steps and a human-readable description of where they came

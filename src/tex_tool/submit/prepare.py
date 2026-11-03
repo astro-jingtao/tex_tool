@@ -213,7 +213,7 @@ def _verify(project: Path, stage: Path, out_dir: Path, stem: str) -> None:
     place only when it carries no PDF yet; then its build artifacts are
     kept and standard ones may be added.
     """
-    steps, method = resolve_compile_recipe(project, stem)
+    steps, method = resolve_compile_recipe(project)
     print(f"Verifying (compile method: {method}) ...")
     original_pdf = project / f"{stem}.pdf"
     if original_pdf.exists():

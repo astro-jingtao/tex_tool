@@ -44,13 +44,13 @@ LATEXMK_SETTINGS = """{
 
 class TestResolveCompileRecipe:
     def test_no_settings_gives_default(self, tmp_path: Path) -> None:
-        steps, method = resolve_compile_recipe(tmp_path, "main")
+        steps, method = resolve_compile_recipe(tmp_path)
         assert steps == DEFAULT_STEPS
         assert method == "pdflatex x2 (default)"
 
     def test_latexmk_recipe_is_translated(self, tmp_path: Path) -> None:
         write_settings(tmp_path, LATEXMK_SETTINGS)
-        steps, method = resolve_compile_recipe(tmp_path, "main")
+        steps, method = resolve_compile_recipe(tmp_path)
         assert steps == (
             CompileStep(
                 "latexmk",
@@ -81,7 +81,7 @@ class TestResolveCompileRecipe:
     ]
 }""",
         )
-        steps, _ = resolve_compile_recipe(tmp_path, "paper")
+        steps, _ = resolve_compile_recipe(tmp_path)
         assert [step.command for step in steps] == ["pdflatex", "bibtex", "pdflatex"]
         assert steps[0].args == ("%DOC%", "-shell-escape")
 
@@ -100,7 +100,7 @@ class TestResolveCompileRecipe:
     "latex-workshop.latex.recipe.default": "second"
 }""",
         )
-        steps, method = resolve_compile_recipe(tmp_path, "main")
+        steps, method = resolve_compile_recipe(tmp_path)
         assert steps[0].command == "lualatex"
         assert "second" in method
 
@@ -115,7 +115,7 @@ class TestResolveCompileRecipe:
     "latex-workshop.latex.recipes": [{"name": "x", "tools": ["pdflatex"]}]
 }""",
         )
-        steps, _ = resolve_compile_recipe(tmp_path, "main")
+        steps, _ = resolve_compile_recipe(tmp_path)
         assert steps[0].command == "xelatex"
 
     def test_unknown_placeholder_falls_back(self, tmp_path: Path) -> None:
@@ -128,13 +128,13 @@ class TestResolveCompileRecipe:
     "latex-workshop.latex.recipes": [{"name": "x", "tools": ["pdflatex"]}]
 }""",
         )
-        steps, method = resolve_compile_recipe(tmp_path, "main")
+        steps, method = resolve_compile_recipe(tmp_path)
         assert steps == DEFAULT_STEPS
         assert "not usable" in method
 
     def test_broken_json_falls_back(self, tmp_path: Path) -> None:
         write_settings(tmp_path, "{ not json at all ,,")
-        steps, method = resolve_compile_recipe(tmp_path, "main")
+        steps, method = resolve_compile_recipe(tmp_path)
         assert steps == DEFAULT_STEPS
         assert "not usable" in method
 
@@ -148,7 +148,7 @@ class TestResolveCompileRecipe:
     "latex-workshop.latex.recipes": [{"name": "x", "tools": ["missing", "pdflatex"]}]
 }""",
         )
-        assert resolve_compile_recipe(tmp_path, "main")[0] == DEFAULT_STEPS
+        assert resolve_compile_recipe(tmp_path)[0] == DEFAULT_STEPS
 
 
 class TestCompilePdf:

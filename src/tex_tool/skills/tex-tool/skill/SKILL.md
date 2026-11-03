@@ -45,18 +45,19 @@ To make this skill available to Claude Code on a machine, run `python -m tex_too
 
 ## submit — submission-ready project copy
 
-`tex-tool submit PROJECT_DIR [-o OUTPUT] [--main FILE] [--target {arxiv,aas}] [--strip-unused-macros] [--no-verify]`
+`tex-tool submit PROJECT_DIR [-o OUTPUT] [--main FILE] [--target {arxiv,aas}] [--flatten-figures] [--strip-unused-macros] [--no-verify]`
 
-Builds a flattened, submission-ready copy of a whole LaTeX project. The original project is never modified — every step runs on a temp copy:
+Builds a flattened, submission-ready copy of a whole LaTeX project. Every step runs on a temp copy:
 
 1. `arxiv_latex_cleaner` removes comments, drops unreferenced files and the `.bib`, and copies figures at their original resolution (no downsizing).
 2. `latexpand` inlines `\input`/`\include` into the single main `.tex`; leftover `.tex` files and emptied directories are removed.
-3. The `.bbl` ships next to the flattened file, so the copy compiles without bibtex exactly like the original — a `<stem>.bbl` must already exist next to the main file (compile the project first), otherwise the command refuses to run.
-4. Line numbers by target: `--target arxiv` (default) strips every lineno mechanism (AASTeX `linenumbers` class option, `lineno` package, `\linenumbers`); `--target aas` refuses to run unless line numbers are active.
-5. Unused macro definitions (`\newcommand` family and `\def`) are reported; `--strip-unused-macros` removes them — any occurrence of the name outside its own definition counts as a use, and `\csname` anywhere disables stripping.
-6. Unless `--no-verify`: the original and the flattened copy are each compiled fresh (two `pdflatex` passes) and their `pdftotext` word streams must match; a zero-page compile counts as failure. Compile artifacts are removed from the deliverable afterwards.
+3. The `.bbl` ships next to the flattened file, so the copy compiles without bibtex exactly like the original — for documents using `\bibliography`, a `<stem>.bbl` must already exist next to the main file (compile the project first), otherwise the command refuses to run; documents with an inline or missing bibliography need no `.bbl`.
+4. `--flatten-figures` moves subdirectory figures (`.pdf`/`.png`/`.jpg`/`.jpeg`/`.eps`) to the output root and rewrites `\includegraphics`/`\graphicspath` references (extensionless references stay extensionless); same name or same stem in two directories is an error, not a rename.
+5. Line numbers are checked, never edited: `--target arxiv` (default) refuses a document with active line numbers (AASTeX `linenumbers` class option, `lineno` package + `\linenumbers`, or bare `\linenumbers`) — remove them in the source; `--target aas` refuses a document without active line numbers.
+6. Unused macro definitions (`\newcommand` family and `\def`) are reported; `--strip-unused-macros` removes them — any occurrence of the name outside its own definition counts as a use, and `\csname` anywhere disables stripping.
+7. Unless `--no-verify`: three trees are compiled and compared by `pdftotext` word streams — the original project (its existing PDF, or a fresh in-place compile when none exists), the staged temp copy, and the flattened output. Original vs staged copy validates the compile method; staged copy vs output validates the processing. The compile method comes from the project's `.vscode/settings.json` LaTeX Workshop recipe when translatable, else `pdflatex` twice. Compile artifacts are removed from the deliverable afterwards.
 
-The root `.tex` is auto-detected (contains `\documentclass`, referenced by no other `.tex`); when several candidates exist the command names them and asks for `--main`. OUTPUT defaults to `<project>_submit` next to the project and must lie outside the project. The final size is printed with a warning above the 50 MB arXiv source limit.
+The root `.tex` is auto-detected (contains `\documentclass`, referenced by no other `.tex`); when several candidates exist the command names them and asks for `--main`. OUTPUT defaults to `<project>/submit/<timestamp>` inside the project and carries its own ignore-everything `.gitignore`; previous submit outputs never leak into later runs. The final size is printed with a warning above the 50 MB arXiv source limit. The full behavior reference is `docs/submit.md` in the tex_tool repository.
 
 ## dict — LTeX support files
 

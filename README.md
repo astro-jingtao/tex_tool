@@ -151,32 +151,24 @@ Options:
 
 ### Submission preparation
 
-- Modules: `tex_tool.submit.prepare` (pipeline orchestration and CLI), `tex_tool.submit.linenumbers` (target-specific line-number handling), `tex_tool.submit.macros` (unused-macro detection and stripping), `tex_tool.submit.verify` (compile-and-compare verification)
+- Modules: `tex_tool.submit.prepare` (pipeline orchestration and CLI), `tex_tool.submit.linenumbers` (line-number policy checks), `tex_tool.submit.figs` (figure flattening), `tex_tool.submit.macros` (unused-macro detection and stripping), `tex_tool.submit.verify` (compile-method resolution and compile-and-compare verification)
 - CLI: `tex-tool submit`
+- Full behavior reference: [docs/submit.md](docs/submit.md)
 
-Builds a flattened, submission-ready copy of a whole LaTeX project — the original is never modified (every step runs on a temp copy):
+Builds a flattened, submission-ready copy of a whole LaTeX project — every step runs on a temp copy:
 
 ```bash
-# arXiv-ready copy with the default compile-and-compare verification
+# arXiv-ready copy, verified, landing in <project>/submit/<timestamp>
 tex-tool submit path/to/project
 
-# AAS journal submission (line numbers required, no verification)
+# AAS journal submission (line numbers must be active; skips verification)
 tex-tool submit path/to/project --target aas --no-verify
 
-# custom output directory, explicit root file, unused macros stripped
-tex-tool submit path/to/project -o path/to/project_submit --main ms.tex --strip-unused-macros
+# figures flattened into the output root, unused macros stripped
+tex-tool submit path/to/project --flatten-figures --strip-unused-macros
 ```
 
-The pipeline:
-
-1. `arxiv_latex_cleaner` (external CLI) removes comments, drops unreferenced files and the `.bib`, and copies figures at their original resolution — no downsizing or recompression.
-2. `latexpand` (TeX Live) inlines `\input`/`\include` into the single main `.tex`; leftover `.tex` files and emptied directories are removed.
-3. The `.bbl` ships next to the flattened file — arXiv runs no bibtex, so the copy compiles exactly like the original. A `<stem>.bbl` must already exist next to the main file (compile the project first); the command refuses to run otherwise.
-4. Line numbers by `--target`: `arxiv` (default) strips every lineno mechanism (the AASTeX `linenumbers` class option — detected for any `aastex*`/`emulateapj` class — the `lineno` package, and `\linenumbers`); `aas` refuses to run unless line numbers are active.
-5. Unused macro definitions (`\newcommand`/`\renewcommand`/`\providecommand`/`\DeclareRobustCommand` and `\def`) are reported; `--strip-unused-macros` removes them. Detection is conservative: any occurrence of the name outside its own definition counts as a use (including inside other macro definitions), and `\csname` anywhere disables stripping.
-6. Unless `--no-verify`: both the original and the flattened copy are compiled from a clean state (two `pdflatex` passes) and their `pdftotext` word streams must match — a mismatch fails with the differing tokens, and a zero-page compile (rc 0 but no output) counts as failure. The reference build gets the same line-number treatment as the flattened copy, so an intentional lineno strip does not count as a difference. Compile artifacts are removed from the deliverable afterwards.
-
-The root `.tex` is auto-detected (a root-level `.tex` containing `\documentclass` that no other `.tex` references); multiple candidates are named and require `--main`. Output defaults to `<project>_submit` next to the project and must lie outside the project directory. The command prints the final file tree and total size, warning above arXiv's 50 MB source limit. `.tex` files are read as UTF-8 with a latin-1 fallback.
+The pipeline: `arxiv_latex_cleaner` strips comments and drops unreferenced files and the `.bib` (a `<stem>.bbl` must already exist next to the main file for `\bibliography` documents); `latexpand` inlines `\input`/`\include` into the single main `.tex`; `--flatten-figures` moves subdirectory figures to the root and rewrites the references; the `--target` line-number policy is checked, never edited (`arxiv` refuses active line numbers, `aas` requires them); unused macro definitions are reported and optionally stripped. Verification compiles the original project, the staged copy, and the flattened output with the compile method taken from the project's VSCode LaTeX Workshop settings when usable (default: `pdflatex` twice) and compares the PDF word streams — original vs staged copy validates the method, staged copy vs output the processing. The output directory carries its own `.gitignore`.
 
 ### Abstract extraction for arXiv
 

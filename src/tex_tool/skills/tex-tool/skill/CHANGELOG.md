@@ -2,6 +2,18 @@
 
 Notable changes, newest first.
 
+## 2026-11-03 (2)
+
+### Added
+- `submit --flatten-figures`: subdirectory figures move to the output root with `\includegraphics`/`\graphicspath` references rewritten; name/stem collisions are errors.
+- Dedicated behavior reference `docs/submit.md` in the tex_tool repository (pipeline, compile-method resolution, three-way verification, error catalogue).
+
+### Changed
+- `submit` output defaults to `<project>/submit/<timestamp>` inside the project, carrying its own ignore-everything `.gitignore`; the outside-the-project restriction is gone and previous submit outputs never leak into later runs.
+- `submit` verification is three-way (original project vs staged copy vs flattened output); the compile method comes from the project's VSCode LaTeX Workshop settings when translatable, else `pdflatex` twice.
+- `submit` line numbers are checked, never edited: `--target arxiv` refuses a document with active line numbers (previously stripped them).
+- The `.bbl` prerequisite applies only to documents using `\bibliography`; inline/no-bibliography documents (e.g. the AASTeX v7 sample) proceed without one.
+
 ## 2026-11-03
 
 ### Added

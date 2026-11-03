@@ -10,10 +10,12 @@ requires:
     note: ships with TeX Live; needed for `tex-tool submit` (flattens \input/\include)
   - kind: cli
     name: pdflatex
-    note: ships with any TeX distribution; needed for `tex-tool submit` verification unless --no-verify is passed
+    note: ships with any TeX distribution; the default verification compile method for `tex-tool submit` (unless --no-verify is passed; a project VSCode recipe may drive latexmk/xelatex instead)
   - kind: cli
     name: pdftotext
-    note: poppler utilities (scoop/brew install poppler); needed for `tex-tool submit` verification unless --no-verify is passed
+    note: poppler utilities (scoop/brew install poppler); PDF text extraction for `tex-tool submit` verification (always pdftotext, whatever the compile method)
 notes:
   - The skill tree ships as package data inside tex_tool; locate the installed copy with `python -m tex_tool.skills` and deploy per its SKILL-DEPLOY.md.
   - The tex-tool bib add --scix command needs a SciX/ADS token at use time — pass --token or set SCIX_TOKEN; nothing to provision at deploy time.
+
+
