@@ -8,10 +8,12 @@ The original project is never modified — every step runs on a temp copy:
    original resolution.
 2. ``latexpand`` flattens ``\\input``/``\\include`` into the single main
    ``.tex``; the leftover ``.tex`` files are deleted.
-3. Target-specific line numbers: checked, never edited — ``arxiv`` refuses
+3. With ``--flatten-figures``: subdirectory images move to the output root
+   and ``\\includegraphics``/``\\graphicspath`` references are rewritten.
+4. Target-specific line numbers: checked, never edited — ``arxiv`` refuses
    a document with line numbers active, ``aas`` refuses one without.
-4. Unused macro definitions are reported (and optionally stripped).
-5. Unless ``--no-verify``: a three-way compile comparison — original
+5. Unused macro definitions are reported (and optionally stripped).
+6. Unless ``--no-verify``: a three-way compile comparison — original
    project, staged copy, flattened output — with the compile method taken
    from the project's VSCode LaTeX Workshop settings when usable (default
    fallback: pdflatex twice). Original vs staged copy validates the method;
@@ -27,6 +29,7 @@ import tempfile
 from typing import Optional
 
 from tex_tool.submit import linenumbers
+from tex_tool.submit.figs import flatten_figures
 from tex_tool.submit.macros import scan_unused, strip_unused
 from tex_tool.submit.verify import (
     BUILD_ARTIFACT_SUFFIXES,
@@ -234,12 +237,26 @@ def _verify(project: Path, stage: Path, out_dir: Path, stem: str) -> None:
         )
 
 
+def _process_copy(
+    clean_out: Path, main_name: str, target: str, flatten_figs: bool, strip_unused: bool
+) -> None:
+    """Run the in-copy processing steps on the cleaner output tree."""
+    print(f"Flattening with latexpand ({main_name}) ...")
+    _flatten(clean_out, main_name)
+    if flatten_figs:
+        for line in flatten_figures(clean_out, main_name):
+            print(f"Figures: {line}")
+    _check_line_targets(clean_out / main_name, target)
+    _report_macros(clean_out / main_name, strip_unused)
+
+
 def prepare_submission(
     project_dir: str,
     *,
     output_dir: Optional[str] = None,
     main_tex: Optional[str] = None,
     target: str = DEFAULT_TARGET,
+    flatten_figs: bool = False,
     strip_unused: bool = False,
     verify: bool = True,
 ) -> None:
@@ -267,10 +284,7 @@ def prepare_submission(
 
         print(f"Running arxiv_latex_cleaner on a copy of {project} ...")
         clean_out = _run_cleaner(stage)
-        print(f"Flattening with latexpand ({main_name}) ...")
-        _flatten(clean_out, main_name)
-        _check_line_targets(clean_out / main_name, target)
-        _report_macros(clean_out / main_name, strip_unused)
+        _process_copy(clean_out, main_name, target, flatten_figs, strip_unused)
 
         if output.exists():
             shutil.rmtree(output)
@@ -305,6 +319,11 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> None:
         help="submission target: arxiv forbids line numbers, aas requires them",
     )
     parser.add_argument(
+        "--flatten-figures",
+        action="store_true",
+        help="move subdirectory figures to the output root and rewrite references",
+    )
+    parser.add_argument(
         "--strip-unused-macros",
         action="store_true",
         help="strip the reported unused macro definitions from the flattened file",
@@ -324,6 +343,7 @@ def run(args: argparse.Namespace) -> None:
         output_dir=args.output,
         main_tex=args.main,
         target=args.target,
+        flatten_figs=args.flatten_figures,
         strip_unused=args.strip_unused_macros,
         verify=not args.no_verify,
     )

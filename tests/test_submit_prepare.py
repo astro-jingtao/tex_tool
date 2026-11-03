@@ -116,6 +116,17 @@ class TestPrepare:
         }
         assert after == before
 
+    def test_flatten_figures(self, tmp_path: Path, fake_externals: FakeExternals) -> None:
+        project = make_project(tmp_path, lineno=False)
+        out = tmp_path / "o"
+
+        prepare_submission(str(project), output_dir=str(out), flatten_figs=True, verify=False)
+
+        assert (out / "fig1.pdf").read_bytes() == b"%PDF-fake-original"
+        assert not (out / "figs").exists()
+        flat = (out / "main.tex").read_text(encoding="utf-8")
+        assert "\\includegraphics{fig1.pdf}" in flat
+
     def test_arxiv_refuses_active_line_numbers(
         self, tmp_path: Path, fake_externals: FakeExternals
     ) -> None:
