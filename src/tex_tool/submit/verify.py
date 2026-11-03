@@ -126,10 +126,12 @@ def resolve_compile_recipe(project_dir: Path, stem: str) -> tuple[tuple[CompileS
     return DEFAULT_STEPS, DEFAULT_METHOD
 
 
-def _vscode_steps(data: Optional[dict]) -> Optional[tuple[tuple[CompileStep, ...], str]]:
-    """Translate the LaTeX Workshop recipe of *data*; None when impossible."""
-    if not data:
-        return None
+def _pick_recipe(data: dict) -> Optional[tuple[dict, dict]]:
+    """The recipe to use and the tool table; None when the shape is unusable.
+
+    Honors ``latex-workshop.latex.recipe.default`` (a recipe name); the
+    first recipe is the fallback, matching the extension.
+    """
     tools = data.get("latex-workshop.latex.tools")
     recipes = data.get("latex-workshop.latex.recipes")
     if not isinstance(tools, list) or not isinstance(recipes, list) or not tools or not recipes:
@@ -138,10 +140,19 @@ def _vscode_steps(data: Optional[dict]) -> Optional[tuple[tuple[CompileStep, ...
     default_name = data.get("latex-workshop.latex.recipe.default")
     recipe = next(
         (r for r in recipes if isinstance(r, dict) and r.get("name") == default_name),
-        recipes[0] if isinstance(recipes[0], dict) else None,
+        next((r for r in recipes if isinstance(r, dict)), None),
     )
     if not recipe:
         return None
+    return recipe, tools_by_name
+
+
+def _vscode_steps(data: Optional[dict]) -> Optional[tuple[tuple[CompileStep, ...], str]]:
+    """Translate the LaTeX Workshop recipe of *data*; None when impossible."""
+    picked = _pick_recipe(data) if data else None
+    if not picked:
+        return None
+    recipe, tools_by_name = picked
     steps = []
     for tool_name in recipe.get("tools") or []:
         tool = tools_by_name.get(tool_name)
