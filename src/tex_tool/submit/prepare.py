@@ -13,8 +13,10 @@ The original project is never modified — every step runs on a temp copy:
 4. Target-specific line numbers: checked, never edited — ``arxiv`` refuses
    a document with line numbers active, ``aas`` refuses one without.
 5. Unused macro definitions are reported (and optionally stripped).
-6. Unless ``--no-verify``: a three-way compile comparison — original
-   project, staged copy, flattened output — with the compile method taken
+6. Unless ``--no-verify``: a three-way compile comparison — the original
+   project (through its existing ``<stem>.pdf``, which the user's own build
+   must have produced — the pipeline never compiles the original), the
+   staged copy, and the flattened output — with the compile method taken
    from the project's VSCode LaTeX Workshop settings when usable (default
    fallback: pdflatex twice). Original vs staged copy validates the method;
    staged copy vs output validates the processing.
@@ -209,19 +211,20 @@ def _verify(project: Path, stage: Path, out_dir: Path, stem: str) -> None:
     copy is a faithful copy of the project, so any text difference means the
     resolved compile method fails to reproduce the project's own build —
     or the project's existing PDF is stale. Leg 2 (staged copy vs output)
-    validates the flatten + clean processing. The original is compiled in
-    place only when it carries no PDF yet; then its build artifacts are
-    kept and standard ones may be added.
+    validates the flatten + clean processing. The original project is never
+    compiled by the pipeline: it enters only through its existing PDF,
+    which the user's own build must have produced.
     """
     steps, method = resolve_compile_recipe(project)
     print(f"Verifying (compile method: {method}) ...")
     original_pdf = project / f"{stem}.pdf"
-    if original_pdf.exists():
-        original_text = pdf_text(original_pdf)
-        original_label = f"existing {stem}.pdf"
-    else:
-        original_text = compile_and_extract(project, stem, steps, clean=False)
-        original_label = "fresh compile of the original in place"
+    if not original_pdf.exists():
+        raise ValueError(
+            f"no {stem}.pdf in the project: compile the project first — "
+            "verification compares against the project's own build"
+        )
+    original_text = pdf_text(original_pdf)
+    original_label = f"existing {stem}.pdf"
     stage_text = compile_and_extract(stage, stem, steps)
     output_text = compile_and_extract(out_dir, stem, steps)
     for artifact in out_dir.glob(f"{stem}.*"):

@@ -197,22 +197,18 @@ def compile_pdf(
     dir_path: Path,
     main_stem: str,
     steps: tuple[CompileStep, ...] = DEFAULT_STEPS,
-    *,
-    clean: bool = True,
 ) -> Path:
     """Compile *main_stem*.tex in *dir_path* with *steps*; return the PDF path.
 
-    A clean compile (default) first removes inherited build artifacts;
-    driver-based chains (latexmk) run once, explicit tool chains twice so
-    cross-references resolve. With ``clean=False`` the existing artifacts
-    are kept — the incremental mode used on the original project. A zero-
-    page run (rc 0 but no output — the aastex631 invalid-ORCID path fails
-    this way) is an error, not success.
+    Inherited build artifacts are removed first, so every compile starts
+    fresh; driver-based chains (latexmk) run once, explicit tool chains
+    twice so cross-references resolve. A zero-page run (rc 0 but no
+    output — the aastex631 invalid-ORCID path fails this way) is an
+    error, not success.
     """
-    if clean:
-        for artifact in dir_path.glob(f"{main_stem}.*"):
-            if artifact.suffix in BUILD_ARTIFACT_SUFFIXES:
-                artifact.unlink()
+    for artifact in dir_path.glob(f"{main_stem}.*"):
+        if artifact.suffix in BUILD_ARTIFACT_SUFFIXES:
+            artifact.unlink()
     rounds = 1 if any(step.command in _DRIVER_COMMANDS for step in steps) else 2
     for _ in range(rounds):
         _run_steps(dir_path, main_stem, steps)
@@ -243,11 +239,9 @@ def compile_and_extract(
     dir_path: Path,
     main_stem: str,
     steps: tuple[CompileStep, ...] = DEFAULT_STEPS,
-    *,
-    clean: bool = True,
 ) -> str:
     """Compile a tree with *steps* and return its PDF's word text."""
-    return pdf_text(compile_pdf(dir_path, main_stem, steps, clean=clean))
+    return pdf_text(compile_pdf(dir_path, main_stem, steps))
 
 
 def diff_texts(reference: str, candidate: str) -> Optional[str]:

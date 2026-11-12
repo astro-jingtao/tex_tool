@@ -213,10 +213,10 @@ class TestCompilePdf:
         compile_pdf(tmp_path, "main", steps)
         assert "bibtex" in runs
 
-    def test_incremental_mode_keeps_artifacts(
+    def test_clean_mode_removes_inherited_artifacts(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        (tmp_path / "main.aux").write_text("precious")
+        (tmp_path / "main.aux").write_text("stale")
 
         monkeypatch.setattr(
             "tex_tool.submit.verify.subprocess.run",
@@ -226,9 +226,9 @@ class TestCompilePdf:
             )[1],
         )
 
-        compile_pdf(tmp_path, "main", (CompileStep("latexmk", ("-pdf", "main")),), clean=False)
+        compile_pdf(tmp_path, "main", (CompileStep("latexmk", ("-pdf", "main")),))
 
-        assert (tmp_path / "main.aux").read_text(encoding="utf-8") == "precious"
+        assert not (tmp_path / "main.aux").exists()
 
     def test_failed_run_reports_tail(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(

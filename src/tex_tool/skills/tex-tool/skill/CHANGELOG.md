@@ -2,6 +2,11 @@
 
 Notable changes, newest first.
 
+## 2026-11-13
+
+### Changed
+- `submit` verification requires the project's own `<stem>.pdf`: the pipeline never compiles the original project anymore (previously it fell back to an incremental in-place compile when no PDF existed). Compile the project first; `--no-verify` needs no PDF.
+
 ## 2026-11-03 (2)
 
 ### Added

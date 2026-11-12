@@ -1,6 +1,6 @@
 # `tex-tool submit` — behavior reference
 
-`tex-tool submit` builds a flattened, submission-ready copy of a LaTeX project: a single main `.tex` with everything inlined, the `.bbl` shipped next to it, figures at their original resolution, and — unless disabled — a compile-and-compare proof that the processed copy reproduces the original document. The original project is never rewritten by the pipeline itself; the one exception is the verification step's in-place compile, which runs only when the project carries no PDF yet and writes nothing but standard build artifacts.
+`tex-tool submit` builds a flattened, submission-ready copy of a LaTeX project: a single main `.tex` with everything inlined, the `.bbl` shipped next to it, figures at their original resolution, and — unless disabled — a compile-and-compare proof that the processed copy reproduces the original document. The original project is never written to: verification reads its existing `<stem>.pdf`, so the project must be compiled before `submit` runs (a normal build also leaves the `.bbl` that `\bibliography` documents must ship).
 
 ```text
 tex-tool submit PROJECT_DIR [-o OUT] [--main FILE] [--target arxiv|aas]
@@ -31,7 +31,7 @@ Each step runs on a temp copy; the original tree is read-only to the pipeline.
 
 With verification enabled (the default), the command compiles three trees and compares the extracted PDF texts pairwise (`pdftotext` word streams — byte/pixel comparison of separately compiled PDFs is dominated by timestamp and font-embedding noise):
 
-- **the original project** — its existing `<stem>.pdf` when present (nothing is written); otherwise a fresh compile *in place*, incremental (existing artifacts are kept, standard build artifacts are added);
+- **the original project** — through its existing `<stem>.pdf`, read-only; a missing PDF is an error asking for a compile first (`submit` never builds the original project — the user's own verified build is the reference);
 - **the staged copy** — the faithful temp copy from step 2, compiled from a clean state;
 - **the flattened output** — the deliverable itself, compiled from a clean state.
 
@@ -53,6 +53,7 @@ Anything else — no settings file, unparseable JSON, tools the recipe names but
 | --- | --- |
 | no root `.tex`, or several | names the candidates, asks for `--main` |
 | `\bibliography` document without `<stem>.bbl` | refuses to run, asks for a compile first |
+| verification on but no `<stem>.pdf` in the project | refuses to run, asks for a compile first |
 | figure name or stem collision (flatten) | refuses, names the colliding files |
 | `--target arxiv` with active line numbers | refuses, lists the mechanisms to remove |
 | `--target aas` without active line numbers | refuses, asks for the `linenumbers` option |

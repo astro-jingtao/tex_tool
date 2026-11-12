@@ -253,7 +253,7 @@ class TestPrepare:
         assert "Verify (compile method): PASS" in captured
         assert "Verify (processing): PASS" in captured
 
-    def test_verify_compiles_original_in_place_when_no_pdf(
+    def test_verify_refuses_project_without_pdf(
         self,
         tmp_path: Path,
         fake_externals: FakeExternals,
@@ -263,17 +263,25 @@ class TestPrepare:
         (project / "main.pdf").unlink()
         out = tmp_path / "o"
         compiled = []
+        monkeypatch.setattr(
+            "tex_tool.submit.prepare.compile_and_extract",
+            lambda *_args, **_kw: compiled.append(1) or "same words",
+        )
 
-        def fake_extract(dir_path, _stem, _steps, *, clean=True):
-            compiled.append((Path(dir_path), clean))
-            return "same words"
+        with pytest.raises(ValueError, match="no main\\.pdf"):
+            prepare_submission(str(project), output_dir=str(out))
 
-        monkeypatch.setattr("tex_tool.submit.prepare.compile_and_extract", fake_extract)
+        assert not compiled  # the refusal comes before any compile
 
-        prepare_submission(str(project), output_dir=str(out))
+    def test_no_verify_runs_without_pdf(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        (project / "main.pdf").unlink()
 
-        assert (project, False) in compiled  # original compiled incrementally
-        assert all(clean for path, clean in compiled if path != project)
+        prepare_submission(str(project), output_dir=str(tmp_path / "o"), verify=False)
+
+        assert (tmp_path / "o" / "main.tex").is_file()
 
     def test_verify_method_fail_raises(
         self,
@@ -301,7 +309,7 @@ class TestPrepare:
         out = tmp_path / "o"
         monkeypatch.setattr("tex_tool.submit.prepare.pdf_text", lambda _pdf: "same words")
 
-        def fake_extract(dir_path, _stem, _steps, *, clean=True, out=out):
+        def fake_extract(dir_path, _stem, _steps, *, out=out):
             return "flat words" if Path(dir_path) == out else "same words"
 
         monkeypatch.setattr("tex_tool.submit.prepare.compile_and_extract", fake_extract)
@@ -384,6 +392,13 @@ class TestSubmitLive:
             "\\end{thebibliography}\n",
             encoding="utf-8",
         )
+        for _ in range(2):  # the user's own build: produces the reference PDF
+            real_subprocess.run(
+                ["pdflatex", "-interaction=nonstopmode", "-halt-on-error", "main.tex"],
+                cwd=project,
+                check=True,
+                capture_output=True,
+            )
 
         out = tmp_path / "live_submit"
         prepare_submission(str(project), output_dir=str(out), strip_unused=True)
