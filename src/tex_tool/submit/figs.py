@@ -222,12 +222,14 @@ def _rewrite_graphicspath(match: re.Match, tree: Path) -> str:
     """One ``\\graphicspath`` line with moved-away directories dropped.
 
     Only entries whose directory no longer exists (removed by the move)
-    drop out; an entry keeps its trailing slash exactly as written.
+    drop out; an entry keeps its trailing slash exactly as written. When
+    nothing informative survives (the working directory alone), the whole
+    statement goes — it would state the default.
     """
     entries = [_normalized(entry) for entry in _PATH_ENTRY.findall(match.group(1))]
     kept = [entry for entry in entries if (tree / entry.rstrip("/")).is_dir()]
     if kept == entries:
         return match.group(0)
-    if not kept:
+    if not kept or all(entry.rstrip("/") in ("", ".") for entry in kept):
         return ""
     return "\\graphicspath{" + "".join(f"{{{entry}}}" for entry in kept) + "}"

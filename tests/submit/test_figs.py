@@ -53,6 +53,15 @@ class TestFlattenFigures:
         text = (tree / "main.tex").read_text(encoding="utf-8")
         assert "graphicspath" not in text
 
+    def test_graphicspath_dropped_when_only_cwd_remains(self, tmp_path: Path) -> None:
+        # the real-paper shape: {./}{figures/} with figures/ emptied by the move
+        tree = make_tree(tmp_path, "\\graphicspath{{./}{figs/}}\n\\includegraphics{fig1}\n")
+
+        flatten_figures(tree, "main.tex")
+
+        text = (tree / "main.tex").read_text(encoding="utf-8")
+        assert "graphicspath" not in text  # {./} alone states the default
+
     def test_no_images_leaves_everything_untouched(self, tmp_path: Path) -> None:
         tree = tmp_path / "out"
         tree.mkdir()
