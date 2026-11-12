@@ -96,3 +96,57 @@ class TestFlattenFigures:
 
         assert (tree / "fig1.pdf").exists()
         assert (tree / "fig1.png").exists()
+
+    def test_only_references_matching_moved_files_are_rewritten(self, tmp_path: Path) -> None:
+        # References to paths that are not moved files stay untouched — the
+        # rewrite is a match against the moved set, never a blanket rewrite.
+        tree = make_tree(
+            tmp_path,
+            "\\includegraphics{figs/fig1.pdf}\n"
+            "\\includegraphics{figs/missing.pdf}\n"
+            "\\includegraphics{other/fig1.pdf}\n",
+        )
+
+        flatten_figures(tree, "main.tex")
+
+        text = (tree / "main.tex").read_text(encoding="utf-8")
+        assert "\\includegraphics{fig1.pdf}" in text  # the moved file: rewritten
+        assert "\\includegraphics{figs/missing.pdf}" in text  # never moved: kept
+        assert "\\includegraphics{other/fig1.pdf}" in text  # not a moved path: kept
+
+    def test_aastex_plot_macros_are_rewritten(self, tmp_path: Path) -> None:
+        tree = make_tree(
+            tmp_path,
+            "\\plotone{figs/fig1.pdf}\n"
+            "\\plotfiddle{figs/fig1.pdf}{1in}{0}{0.5}{0in}{0in}{0pt}\n"
+            "\\fig{figs/fig1.pdf}{0.3\\textwidth}{(a) \\emph{top} panel}\n"
+            "\\rotatefig{90}{figs/fig1.pdf}{0.3\\textwidth}{(b) rotated}\n",
+        )
+
+        flatten_figures(tree, "main.tex")
+
+        text = (tree / "main.tex").read_text(encoding="utf-8")
+        assert "\\plotone{fig1.pdf}" in text
+        assert "\\plotfiddle{fig1.pdf}{1in}{0}{0.5}{0in}{0in}{0pt}" in text
+        assert "\\fig{fig1.pdf}{0.3\\textwidth}{(a) \\emph{top} panel}" in text
+        assert "\\rotatefig{90}{fig1.pdf}{0.3\\textwidth}{(b) rotated}" in text
+
+    def test_aastex_plottwo_rewrites_both_arguments(self, tmp_path: Path) -> None:
+        tree = make_tree(tmp_path, "\\plottwo{figs/fig1.pdf}{figs/fig1.pdf}\n")
+
+        flatten_figures(tree, "main.tex")
+
+        assert "\\plottwo{fig1.pdf}{fig1.pdf}" in (tree / "main.tex").read_text(encoding="utf-8")
+
+    def test_aastex_macros_without_moved_reference_are_untouched(self, tmp_path: Path) -> None:
+        tree = make_tree(
+            tmp_path,
+            "\\plotone{fig1.pdf}\n"  # bare name via graphicspath: stays bare
+            "\\fig{schema/flow.pdf}{0.3\\textwidth}{(a) not an image}\n",
+        )
+
+        flatten_figures(tree, "main.tex")
+
+        text = (tree / "main.tex").read_text(encoding="utf-8")
+        assert "\\plotone{fig1.pdf}" in text
+        assert "\\fig{schema/flow.pdf}{0.3\\textwidth}{(a) not an image}" in text

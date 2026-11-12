@@ -3,11 +3,17 @@
 A submission tree of ``figs/fig1.pdf`` + ``\\includegraphics{figs/fig1.pdf}``
 becomes ``fig1.pdf`` + ``\\includegraphics{fig1.pdf}``. Every image file in
 a subdirectory of the flattened tree moves to the root; references with an
-explicit path are rewritten to the bare name, and ``\\graphicspath`` entries
-whose directories the move emptied drop out of the list. Two different
-directories may not ship images with the same stem — graphicx resolves bare
-names by extension, so the rewrite would silently point both references at
-one file; that is an error the user resolves by renaming.
+explicit path are rewritten to the bare name — only references that name a
+moved file (with or without extension) are touched, bare names resolved via
+``\\graphicspath`` stay as they are — and ``\\graphicspath`` entries whose
+directories the move emptied drop out of the list. The same applies to the
+AASTeX figure macros (``\\plotone``, ``\\plottwo``, ``\\plotfiddle``, and
+the gridline family ``\\fig``/``\\leftfig``/``\\rightfig``/``\\boxedfig``/
+``\\rotatefig``): their file arguments are rewritten when they name a moved
+file. Two different directories may not ship images with the same stem —
+graphicx resolves bare names by extension, so the rewrite would silently
+point both references at one file; that is an error the user resolves by
+renaming.
 """
 
 from pathlib import Path
@@ -18,6 +24,36 @@ IMAGE_SUFFIXES = {".pdf", ".png", ".jpg", ".jpeg", ".eps"}
 _INCLUDEGRAPHICS = re.compile(r"\\includegraphics\s*(?:\[[^\]]*\])?\s*\{([^}]+)\}")
 _GRAPHICSPATH = re.compile(r"^[ \t]*\\graphicspath\s*\{(.*)\}[ \t]*$", re.MULTILINE)
 _PATH_ENTRY = re.compile(r"\{([^}]*)\}")
+
+# AASTeX figure macros (aastex701.cls): name, brace-argument count, and
+# which argument positions hold a file name. The rewrite below only ever
+# replaces an argument that names a moved file, so a same-named macro from
+# another package is untouched unless its argument really is one of the
+# moved images.
+_AASTEX_FIGURE_MACROS = (
+    ("plotone", 1, (1,)),
+    ("plottwo", 2, (1, 2)),
+    ("plotfiddle", 7, (1,)),
+    ("fig", 3, (1,)),
+    ("leftfig", 3, (1,)),
+    ("rightfig", 3, (1,)),
+    ("boxedfig", 3, (1,)),
+    ("rotatefig", 4, (2,)),
+)
+
+
+def _argument_pattern(arg_count: int, file_args: tuple[int, ...]) -> str:
+    """Brace-argument sequence of a macro; file positions capture, others just match."""
+    return "".join(
+        r"\s*\{([^}]*)\}" if position in file_args else r"\s*\{[^}]*\}"
+        for position in range(1, arg_count + 1)
+    )
+
+
+_PLOT_COMMANDS = tuple(
+    (re.compile(r"\\" + name + _argument_pattern(count, file_args)), file_args)
+    for name, count, file_args in _AASTEX_FIGURE_MACROS
+)
 
 
 def _normalized(argument: str) -> str:
@@ -75,10 +111,41 @@ def flatten_figures(tree: Path, main_name: str, encoding: str = "utf-8") -> list
     }
     text = main_path.read_text(encoding=encoding)
     rewritten = _INCLUDEGRAPHICS.sub(lambda m: _rewrite_argument(m, rewrite), text)
+    rewritten = _rewrite_plot_commands(rewritten, rewrite)
     rewritten = _GRAPHICSPATH.sub(lambda m: _rewrite_graphicspath(m, tree), rewritten)
     if rewritten != text:
         main_path.write_text(rewritten, encoding=encoding)
     return log
+
+
+def _rewrite_plot_commands(text: str, rewrite: dict[str, str]) -> str:
+    """Rewrite the AASTeX figure-macro file arguments across *text*."""
+    for pattern, _file_args in _PLOT_COMMANDS:
+        text = pattern.sub(lambda m: _substitute_arguments(m, rewrite), text)
+    return text
+
+
+def _substitute_arguments(match: re.Match, rewrite: dict[str, str]) -> str:
+    """The matched macro call with every captured file argument rewritten.
+
+    Only arguments naming a moved file change; spans are spliced, so equal
+    argument texts and untouched trailing arguments (captions may carry
+    nested braces) survive byte-for-byte. ``match.span`` offsets are
+    absolute in the scanned text — rebased onto the matched call.
+    """
+    text = match.group(0)
+    base = match.start()
+    pieces = []
+    consumed = 0
+    for group in range(1, (match.lastindex or 0) + 1):
+        start, end = match.span(group)
+        replacement = rewrite.get(_normalized(match.group(group)))
+        if replacement is not None:
+            pieces.append(text[consumed : start - base])
+            pieces.append(replacement)
+            consumed = end - base
+    pieces.append(text[consumed:])
+    return "".join(pieces)
 
 
 def _rewrite_argument(match: re.Match, rewrite: dict[str, str]) -> str:
