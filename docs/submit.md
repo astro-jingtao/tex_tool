@@ -30,7 +30,7 @@ Each step runs on a temp copy; the original tree is read-only to the pipeline.
 
 ## Verification
 
-With verification enabled (the default), the command compiles three trees and compares the extracted PDF texts pairwise (`pdftotext` word streams — byte/pixel comparison of separately compiled PDFs is dominated by timestamp and font-embedding noise):
+With verification enabled (the default), the command reads one PDF and compiles two trees, comparing the extracted texts pairwise (`pdftotext` word streams — byte/pixel comparison of separately compiled PDFs is dominated by timestamp and font-embedding noise):
 
 - **the original project** — through its existing `<stem>.pdf`, read-only; a missing PDF is an error asking for a compile first (`submit` never builds the original project — the user's own verified build is the reference);
 - **the staged copy** — the faithful temp copy from step 2, compiled from a clean state;
@@ -77,10 +77,10 @@ External CLI failures (`arxiv_latex_cleaner`, `latexpand`) abort with the tool's
 | `latexpand` | `\input`/`\include` flattening | always |
 | `pdflatex` | default compile method | verification |
 | `pdftotext` | PDF text extraction | verification |
-| recipe commands (`latexmk`, `xelatex`, ...) | project-configured compile method | when configured |
+| recipe commands (`latexmk`, `xelatex`, ...) | configured compile method | when configured (`.vscode` recipe or `--compile-method` file) |
 
 `.tex` files are read as UTF-8 with a latin-1 fallback. AASTeX v7 documents work against the `aastex701` class, which TeX Live 2022 does not ship: like real AASTeX papers, the live test carries the class file next to the sources (`tests/submit/example/aastex701.cls`, the unmodified LPPL-licensed AASTeX v7.0.1 class — TeX searches the working directory first, so the project's copy is the one used).
 
 ## Testing
 
-Tests live in `tests/` mirroring the package layout (`tests/submit/`, `tests/bib/`, ...); the submit modules are covered in `tests/submit/` with the external CLIs faked (`FakeExternals` in `test_prepare.py`, subprocess monkeypatching elsewhere). Two live integration tests run the full pipeline with the real toolchain and self-skip when it (or `aastex701.cls`) is missing: one on a small `article` project with figures and a `.bbl`, one on the AASTeX v7 sample (`tests/submit/example/sample7.tex`, class rewritten to `aastex701`) through the default in-project output.
+Tests live in `tests/` mirroring the package layout (`tests/submit/`, `tests/bib/`, ...); the submit modules are covered in `tests/submit/` with the external CLIs faked (`FakeExternals` in `test_prepare.py`, subprocess monkeypatching elsewhere). Two live integration tests run the full pipeline with the real toolchain and self-skip when it is missing: one on a small `article` project with figures and a `.bbl`, one on the AASTeX v7 sample (`tests/submit/example/sample7.tex`, class rewritten to `aastex701`, the class file shipped beside it) through the default in-project output.
