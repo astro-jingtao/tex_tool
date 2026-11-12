@@ -45,7 +45,7 @@ To make this skill available to Claude Code on a machine, run `python -m tex_too
 
 ## submit — submission-ready project copy
 
-`tex-tool submit PROJECT_DIR [-o OUTPUT] [--main FILE] [--target {arxiv,aas}] [--flatten-figures] [--strip-unused-macros] [--no-verify]`
+`tex-tool submit PROJECT_DIR [-o OUTPUT] [--main FILE] [--target {arxiv,aas}] [--flatten-figures] [--strip-unused-macros] [--compile-method FILE] [--no-verify]`
 
 Builds a flattened, submission-ready copy of a whole LaTeX project. Every step runs on a temp copy:
 
@@ -55,7 +55,7 @@ Builds a flattened, submission-ready copy of a whole LaTeX project. Every step r
 4. `--flatten-figures` moves subdirectory figures (`.pdf`/`.png`/`.jpg`/`.jpeg`/`.eps`) to the output root and rewrites `\includegraphics`/`\graphicspath` references (extensionless references stay extensionless); same name or same stem in two directories is an error, not a rename.
 5. Line numbers are checked, never edited: `--target arxiv` (default) refuses a document with active line numbers (AASTeX `linenumbers` class option, `lineno` package + `\linenumbers`, or bare `\linenumbers`) — remove them in the source; `--target aas` refuses a document without active line numbers.
 6. Unused macro definitions (`\newcommand` family and `\def`) are reported; `--strip-unused-macros` removes them — any occurrence of the name outside its own definition counts as a use, and `\csname` anywhere disables stripping.
-7. Unless `--no-verify`: three trees are compared by `pdftotext` word streams — the original project through its existing `<stem>.pdf` (a missing PDF is an error: compile the project first), the staged temp copy, and the flattened output (both compiled by `submit`). Original vs staged copy validates the compile method; staged copy vs output validates the processing. The compile method comes from the project's `.vscode/settings.json` LaTeX Workshop recipe when translatable, else `pdflatex` twice. Compile artifacts are removed from the deliverable afterwards.
+7. Unless `--no-verify`: three trees are compared by `pdftotext` word streams — the original project through its existing `<stem>.pdf` (a missing PDF is an error: compile the project first), the staged temp copy, and the flattened output (both compiled by `submit`). Original vs staged copy validates the compile method; staged copy vs output validates the processing. The compile method comes from `--compile-method FILE` when given (one shell-style command per line; `#` comments and blank lines skipped; placeholders `%DOC%` `%DOCFILE%` `%DIR%` `%OUTDIR%`; problems are errors naming the line), else the project's `.vscode/settings.json` LaTeX Workshop recipe when translatable, else `pdflatex` twice. Compile artifacts are removed from the deliverable afterwards.
 
 The root `.tex` is auto-detected (contains `\documentclass`, referenced by no other `.tex`); when several candidates exist the command names them and asks for `--main`. OUTPUT defaults to `<project>/submit/<timestamp>` inside the project and carries its own ignore-everything `.gitignore`; previous submit outputs never leak into later runs. The final size is printed with a warning above the 50 MB arXiv source limit. The full behavior reference is `docs/submit.md` in the tex_tool repository.
 

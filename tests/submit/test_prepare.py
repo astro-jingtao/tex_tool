@@ -283,6 +283,46 @@ class TestPrepare:
 
         assert (tmp_path / "o" / "main.tex").is_file()
 
+    def test_compile_method_file_overrides_vscode(
+        self,
+        tmp_path: Path,
+        fake_externals: FakeExternals,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture,
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        (project / ".vscode").mkdir()
+        (project / ".vscode" / "settings.json").write_text(
+            '{"latex-workshop.latex.tools": ['
+            '{"name": "mk", "command": "latexmk", "args": ["-pdf", "%DOC%"]}], '
+            '"latex-workshop.latex.recipes": [{"name": "r", "tools": ["mk"]}]}',
+            encoding="utf-8",
+        )
+        method = tmp_path / "mine.txt"
+        method.write_text("xelatex %DOC%.tex\n", encoding="utf-8")
+        seen_steps = []
+        monkeypatch.setattr(
+            "tex_tool.submit.prepare.compile_and_extract",
+            lambda _dir, _stem, steps: seen_steps.append(steps) or "same words",
+        )
+        monkeypatch.setattr("tex_tool.submit.prepare.pdf_text", lambda _pdf: "same words")
+
+        prepare_submission(str(project), output_dir=str(tmp_path / "o"), compile_method=str(method))
+
+        assert len(seen_steps) == 2  # staged copy + flattened output
+        assert seen_steps[0][0].command == "xelatex"
+        assert "(--compile-method mine.txt)" in capsys.readouterr().out
+
+    def test_compile_method_file_missing_fails(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+
+        with pytest.raises(ValueError, match="compile-method file not found"):
+            prepare_submission(
+                str(project), output_dir=str(tmp_path / "o"), compile_method="absent.txt"
+            )
+
     def test_verify_method_fail_raises(
         self,
         tmp_path: Path,
@@ -344,6 +384,24 @@ class TestSubmitCli:
         flat = (out / "main.tex").read_text(encoding="utf-8")
         assert "\\newcommand{\\unused}{X}" not in flat
         assert "Submission-ready copy" in capsys.readouterr().out
+
+    def test_cli_accepts_compile_method_flag(
+        self, tmp_path: Path, fake_externals: FakeExternals, capsys: pytest.CaptureFixture
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        out = tmp_path / "o"
+
+        main(["submit", str(project), "-o", str(out), "--no-verify", "--compile-method", "m.txt"])
+
+        assert (out / "main.tex").is_file()
+
+    def test_cli_help_renders_percent_placeholders(self, capsys: pytest.CaptureFixture) -> None:
+        # argparse runs help strings through %-formatting: a bare %DOC% crashes it.
+        with pytest.raises(SystemExit) as exc:
+            main(["submit", "--help"])
+
+        assert exc.value.code == 0
+        assert "%DOC%" in capsys.readouterr().out
 
 
 def _live_tools_present() -> bool:

@@ -10,7 +10,9 @@ from tex_tool.submit.verify import (
     CompileStep,
     compile_pdf,
     diff_texts,
+    parse_compile_method_file,
     pdf_text,
+    resolve_compile_method,
     resolve_compile_recipe,
 )
 
@@ -149,6 +151,62 @@ class TestResolveCompileRecipe:
 }""",
         )
         assert resolve_compile_recipe(tmp_path)[0] == DEFAULT_STEPS
+
+
+class TestParseCompileMethodFile:
+    def test_parses_commands_placeholders_and_comments(self, tmp_path: Path) -> None:
+        method = tmp_path / "build.txt"
+        method.write_text(
+            "# one command per line\n"
+            "\n"
+            "latexmk -pdf -outdir=%OUTDIR% %DOC%\n"
+            'pdflatex -interaction=nonstopmode -note="two words" %DOC%.tex\n',
+            encoding="utf-8",
+        )
+
+        steps, description = parse_compile_method_file(method)
+
+        assert steps == (
+            CompileStep("latexmk", ("-pdf", "-outdir=.", "%DOC%")),
+            CompileStep("pdflatex", ("-interaction=nonstopmode", "-note=two words", "%DOC%.tex")),
+        )
+        assert "(--compile-method build.txt)" in description
+        assert "latexmk" in description
+
+    def test_missing_file_is_an_error(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match="not found"):
+            parse_compile_method_file(tmp_path / "absent.txt")
+
+    def test_unknown_placeholder_is_an_error(self, tmp_path: Path) -> None:
+        method = tmp_path / "build.txt"
+        method.write_text("pdflatex %DOC%\npdflatex %RELATIVE_DOC%\n", encoding="utf-8")
+
+        with pytest.raises(ValueError, match=r"line 2.*%RELATIVE_DOC%"):
+            parse_compile_method_file(method)
+
+    def test_file_without_commands_is_an_error(self, tmp_path: Path) -> None:
+        method = tmp_path / "build.txt"
+        method.write_text("# only comments\n\n", encoding="utf-8")
+
+        with pytest.raises(ValueError, match="contains no commands"):
+            parse_compile_method_file(method)
+
+
+class TestResolveCompileMethod:
+    def test_method_file_beats_vscode_and_default(self, tmp_path: Path) -> None:
+        write_settings(tmp_path, LATEXMK_SETTINGS)
+        method = tmp_path / "mine.txt"
+        method.write_text("xelatex %DOC%.tex\n", encoding="utf-8")
+
+        steps, description = resolve_compile_method(tmp_path, method)
+
+        assert steps == (CompileStep("xelatex", ("%DOC%.tex",)),)
+        assert "--compile-method" in description
+
+    def test_without_file_the_vscode_recipe_applies(self, tmp_path: Path) -> None:
+        write_settings(tmp_path, LATEXMK_SETTINGS)
+
+        assert resolve_compile_method(tmp_path)[0][0].command == "latexmk"
 
 
 class TestCompilePdf:

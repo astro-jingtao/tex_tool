@@ -166,9 +166,12 @@ tex-tool submit path/to/project --target aas --no-verify
 
 # figures flattened into the output root, unused macros stripped
 tex-tool submit path/to/project --flatten-figures --strip-unused-macros
+
+# pin the verification build with an explicit command list (one per line)
+tex-tool submit path/to/project --compile-method build.txt
 ```
 
-The pipeline: `arxiv_latex_cleaner` strips comments and drops unreferenced files and the `.bib` (a `<stem>.bbl` must already exist next to the main file for `\bibliography` documents); `latexpand` inlines `\input`/`\include` into the single main `.tex`; `--flatten-figures` moves subdirectory figures to the root and rewrites the references; the `--target` line-number policy is checked, never edited (`arxiv` refuses active line numbers, `aas` requires them); unused macro definitions are reported and optionally stripped. Verification reads the original project's existing `<stem>.pdf` (a missing PDF is an error — compile the project first), compiles the staged copy and the flattened output with the compile method taken from the project's VSCode LaTeX Workshop settings when usable (default: `pdflatex` twice), and compares the PDF word streams — original vs staged copy validates the method, staged copy vs output the processing. The output directory carries its own `.gitignore`.
+The pipeline: `arxiv_latex_cleaner` strips comments and drops unreferenced files and the `.bib` (a `<stem>.bbl` must already exist next to the main file for `\bibliography` documents); `latexpand` inlines `\input`/`\include` into the single main `.tex`; `--flatten-figures` moves subdirectory figures to the root and rewrites the references; the `--target` line-number policy is checked, never edited (`arxiv` refuses active line numbers, `aas` requires them); unused macro definitions are reported and optionally stripped. Verification reads the original project's existing `<stem>.pdf` (a missing PDF is an error — compile the project first), compiles the staged copy and the flattened output with the compile method taken from `--compile-method FILE` when given (one command per line; problems are errors, not fallbacks), else the project's VSCode LaTeX Workshop settings when usable (default: `pdflatex` twice), and compares the PDF word streams — original vs staged copy validates the method, staged copy vs output the processing. The output directory carries its own `.gitignore`.
 
 ### Abstract extraction for arXiv
 

@@ -1,11 +1,13 @@
 """Compile a LaTeX tree and compare PDFs by extracted text.
 
-The compile method comes from the project's VSCode LaTeX Workshop
-configuration when one is present (limited support: the first recipe — or
-the one named by ``latex-workshop.latex.recipe.default`` — translated tool
-by tool, with the placeholders ``%DOC%``/``%DOCFILE%``/``%DIR%``/``%OUTDIR%``
-substituted). Anything the translator cannot handle falls back to the
-default: pdflatex run twice. Bibliography steps (bibtex/biber) are skipped
+The compile method comes, by descending priority, from an explicit
+``--compile-method`` file (one command per line), the project's VSCode
+LaTeX Workshop configuration (limited support: the first recipe — or the
+one named by ``latex-workshop.latex.recipe.default`` — translated tool by
+tool, with the placeholders ``%DOC%``/``%DOCFILE%``/``%DIR%``/``%OUTDIR%``
+substituted), or the default: pdflatex run twice. A VSCode configuration
+the translator cannot handle falls back to the default; problems in an
+explicit file are errors. Bibliography steps (bibtex/biber) are skipped
 on trees without a ``.bib`` — every tree in the comparison ships the
 ``.bbl`` instead.
 
@@ -20,6 +22,7 @@ import difflib
 import json
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import tempfile
 from typing import Optional
@@ -124,6 +127,49 @@ def resolve_compile_recipe(project_dir: Path) -> tuple[tuple[CompileStep, ...], 
             return steps, f"{_describe(steps)} (VSCode recipe '{name}')"
         return DEFAULT_STEPS, f"{DEFAULT_METHOD}; .vscode settings not usable"
     return DEFAULT_STEPS, DEFAULT_METHOD
+
+
+def parse_compile_method_file(path: Path) -> tuple[tuple[CompileStep, ...], str]:
+    """Parse a user-supplied compile-method file: one command per line.
+
+    Each nonblank, noncomment line is split shell-style into command and
+    arguments; the placeholders of the VSCode translation apply
+    (``%DIR%``/``%OUTDIR%`` become ``.``, ``%DOC%``/``%DOCFILE%`` bind to
+    the stem at run time). Every problem — missing file, no commands, an
+    unknown placeholder — is an error: an explicitly given file is user
+    intent and never silently degrades to the default method.
+    """
+    if not path.is_file():
+        raise ValueError(f"compile-method file not found: {path}")
+    steps = []
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        parts = shlex.split(stripped)
+        args = _substitute_args(parts[1:])
+        if args is None:
+            raise ValueError(
+                f"compile-method file {path}, line {number}: unsupported placeholder "
+                f"in {stripped!r} (supported: %DOC% %DOCFILE% %DIR% %OUTDIR%)"
+            )
+        steps.append(CompileStep(parts[0], args))
+    if not steps:
+        raise ValueError(f"compile-method file {path} contains no commands")
+    return tuple(steps), f"{_describe(tuple(steps))} (--compile-method {path.name})"
+
+
+def resolve_compile_method(
+    project_dir: Path, method_file: Optional[Path] = None
+) -> tuple[tuple[CompileStep, ...], str]:
+    """The verification compile method, by descending priority.
+
+    An explicit *method_file* (``--compile-method``) wins over the
+    project's VSCode settings, which in turn win over the default.
+    """
+    if method_file is not None:
+        return parse_compile_method_file(method_file)
+    return resolve_compile_recipe(project_dir)
 
 
 def _pick_recipe(data: dict) -> Optional[tuple[dict, dict]]:

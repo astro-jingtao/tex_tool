@@ -4,6 +4,9 @@ Notable changes, newest first.
 
 ## 2026-11-13
 
+### Added
+- `submit --compile-method FILE`: pin the verification build with an explicit command list — one shell-style command per line (`#` comments and blank lines skipped), placeholders `%DOC%` `%DOCFILE%` `%DIR%` `%OUTDIR%` supported. Priority: the file over the `.vscode` recipe over the default; file problems are errors, not fallbacks.
+
 ### Changed
 - `submit` verification requires the project's own `<stem>.pdf`: the pipeline never compiles the original project anymore (previously it fell back to an incremental in-place compile when no PDF existed). Compile the project first; `--no-verify` needs no PDF.
 

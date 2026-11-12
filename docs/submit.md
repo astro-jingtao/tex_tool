@@ -4,7 +4,8 @@
 
 ```text
 tex-tool submit PROJECT_DIR [-o OUT] [--main FILE] [--target arxiv|aas]
-                            [--flatten-figures] [--strip-unused-macros] [--no-verify]
+                            [--flatten-figures] [--strip-unused-macros]
+                            [--compile-method FILE] [--no-verify]
 ```
 
 ## Output placement
@@ -39,13 +40,16 @@ Original vs staged copy validates the *compile method* (a faithful copy that bui
 
 ### Compile method resolution
 
-The compile method comes from the project's `.vscode/settings.json` (LaTeX Workshop configuration) when it can be translated:
+By descending priority:
+
+1. **`--compile-method FILE`** — an explicit file, one command per line (shell-style splitting; blank lines and `#` comments are skipped), the lines together forming the command group that builds the project. The placeholders of the VSCode translation apply (`%DIR%`/`%OUTDIR%` → `.`, `%DOC%`/`%DOCFILE%` → the main stem at run time). Problems — a missing file, an unsupported placeholder, a file with no commands — are errors naming the line; an explicit file never silently falls back.
+2. **The project's `.vscode/settings.json`** (LaTeX Workshop configuration) when it can be translated:
 
 - the recipe named by `latex-workshop.latex.recipe.default` when it matches one, otherwise the first recipe;
 - each tool's `command` and `args` with `%DIR%`/`%OUTDIR%` resolving to `.` and `%DOC%`/`%DOCFILE%` bound to the main file's stem at run time;
 - `//` and `/* */` comments in the JSON are tolerated.
 
-Anything else — no settings file, unparseable JSON, tools the recipe names but the config does not define, placeholders outside the supported set — falls back to the default method: `pdflatex` run twice. A chain that includes a driver (`latexmk`) runs once (the driver reruns as needed); an explicit tool chain runs twice so cross-references resolve. Bibliography steps (`bibtex`, `biber`) are skipped on trees that carry no `.bib` — every verification tree ships its `.bbl`.
+A `.vscode` configuration that cannot be translated — missing, unparseable, tools the recipe names but the config does not define, placeholders outside the supported set — falls back to the default method: `pdflatex` run twice. A chain that includes a driver (`latexmk`) runs once (the driver reruns as needed); an explicit tool chain runs twice so cross-references resolve. Bibliography steps (`bibtex`, `biber`) are skipped on trees that carry no `.bib` — every verification tree ships its `.bbl`.
 
 ## Error catalogue
 
@@ -58,6 +62,7 @@ Anything else — no settings file, unparseable JSON, tools the recipe names but
 | `--target arxiv` with active line numbers | refuses, lists the mechanisms to remove |
 | `--target aas` without active line numbers | refuses, asks for the `linenumbers` option |
 | flattened file with ≠ 1 `\documentclass` | fails the run |
+| `--compile-method` file missing, empty, or with an unsupported placeholder | refuses, naming the file and line |
 | compile-method mismatch (original vs staged copy) | fails with differing tokens + stale-PDF hint |
 | processing mismatch (staged copy vs output) | fails with differing tokens |
 | any compile step nonzero, or no PDF produced | fails with the step's output tail |

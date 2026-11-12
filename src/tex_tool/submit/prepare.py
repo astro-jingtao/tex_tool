@@ -17,9 +17,10 @@ The original project is never modified — every step runs on a temp copy:
    project (through its existing ``<stem>.pdf``, which the user's own build
    must have produced — the pipeline never compiles the original), the
    staged copy, and the flattened output — with the compile method taken
-   from the project's VSCode LaTeX Workshop settings when usable (default
-   fallback: pdflatex twice). Original vs staged copy validates the method;
-   staged copy vs output validates the processing.
+   from ``--compile-method FILE`` when given, else the project's VSCode
+   LaTeX Workshop settings when usable (default fallback: pdflatex twice).
+   Original vs staged copy validates the method; staged copy vs output
+   validates the processing.
 """
 
 import argparse
@@ -39,7 +40,7 @@ from tex_tool.submit.verify import (
     compile_and_extract,
     diff_texts,
     pdf_text,
-    resolve_compile_recipe,
+    resolve_compile_method,
 )
 
 COMMAND = "submit"
@@ -204,7 +205,9 @@ def _strip_linenos_in_tree(root: Path) -> None:
             tex.write_text(stripped, encoding=encoding)
 
 
-def _verify(project: Path, stage: Path, out_dir: Path, stem: str) -> None:
+def _verify(
+    project: Path, stage: Path, out_dir: Path, stem: str, method_file: Optional[Path]
+) -> None:
     """Three-way verify: original project vs staged copy vs processed output.
 
     Leg 1 (original vs staged copy) validates the compile method: the staged
@@ -213,9 +216,11 @@ def _verify(project: Path, stage: Path, out_dir: Path, stem: str) -> None:
     or the project's existing PDF is stale. Leg 2 (staged copy vs output)
     validates the flatten + clean processing. The original project is never
     compiled by the pipeline: it enters only through its existing PDF,
-    which the user's own build must have produced.
+    which the user's own build must have produced. The method comes from
+    *method_file* (``--compile-method``) when given, else the project's
+    VSCode settings, else the default.
     """
-    steps, method = resolve_compile_recipe(project)
+    steps, method = resolve_compile_method(project, method_file)
     print(f"Verifying (compile method: {method}) ...")
     original_pdf = project / f"{stem}.pdf"
     if not original_pdf.exists():
@@ -294,6 +299,7 @@ def prepare_submission(
     target: str = DEFAULT_TARGET,
     flatten_figs: bool = False,
     strip_unused: bool = False,
+    compile_method: Optional[str] = None,
     verify: bool = True,
 ) -> None:
     """Build the submission-ready copy of *project_dir*; see the module docstring."""
@@ -335,7 +341,7 @@ def prepare_submission(
             (output / ".gitignore").write_text("*\n", encoding="utf-8")
         _final_checks(output, main_name)
         if verify:
-            _verify(project, stage, output, stem)
+            _verify(project, stage, output, stem, Path(compile_method) if compile_method else None)
 
     print(f"Submission-ready copy: {output}")
     for path in sorted(p.relative_to(output).as_posix() for p in output.rglob("*")):
@@ -373,6 +379,12 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> None:
         help="strip the reported unused macro definitions from the flattened file",
     )
     parser.add_argument(
+        "--compile-method",
+        metavar="FILE",
+        help="compile-method file, one command per line (overrides the .vscode recipe; "
+        "placeholders %%DOC%% %%DOCFILE%% %%DIR%% %%OUTDIR%% supported)",
+    )
+    parser.add_argument(
         "--no-verify",
         action="store_true",
         help="skip the compile-and-compare check of the flattened output",
@@ -389,5 +401,6 @@ def run(args: argparse.Namespace) -> None:
         target=args.target,
         flatten_figs=args.flatten_figures,
         strip_unused=args.strip_unused_macros,
+        compile_method=args.compile_method,
         verify=not args.no_verify,
     )
