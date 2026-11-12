@@ -468,31 +468,22 @@ class TestSubmitLive:
         assert not list(out.rglob("*.bib"))
 
 
-def _aastex701_present() -> bool:
-    if not shutil.which("kpsewhich"):
-        return False
-    return (
-        real_subprocess.run(
-            ["kpsewhich", "aastex701.cls"], capture_output=True, check=False
-        ).returncode
-        == 0
-    )
-
-
 class TestSubmitLiveAastex701:
-    """End-to-end on the AASTeX v7 sample with the real aastex701 class."""
+    """End-to-end on the AASTeX v7 sample with the tracked aastex701 class."""
 
-    @pytest.mark.skipif(
-        not (_live_tools_present() and _aastex701_present()),
-        reason="TeX toolchain or aastex701.cls not installed; live test skipped",
-    )
+    @pytest.mark.skipif(not _live_tools_present(), reason="TeX toolchain not installed; live test skipped")
     def test_full_pipeline_on_sample7(self, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
         project = tmp_path / "v7paper"
         project.mkdir()
-        fixture = Path(__file__).parent / "example" / "sample7.tex"
+        fixture = Path(__file__).parent / "example"
         # byte-safe round trip: sample7 uses the aastex7 (v7.0) class name
-        text = fixture.read_text(encoding="latin-1").replace("{aastex7}", "{aastex701}")
+        text = (fixture / "sample7.tex").read_text(encoding="latin-1").replace(
+            "{aastex7}", "{aastex701}"
+        )
         (project / "sample7.tex").write_text(text, encoding="latin-1")
+        # the class file ships inside the project, like real AASTeX papers do;
+        # TeX searches the working directory first, so this exact file is used
+        shutil.copy2(fixture / "aastex701.cls", project / "aastex701.cls")
         real_subprocess.run(  # the user's own build: produces the reference PDF
             ["pdflatex", "-interaction=nonstopmode", "-halt-on-error", "sample7.tex"],
             cwd=project,

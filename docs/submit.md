@@ -79,7 +79,7 @@ External CLI failures (`arxiv_latex_cleaner`, `latexpand`) abort with the tool's
 | `pdftotext` | PDF text extraction | verification |
 | recipe commands (`latexmk`, `xelatex`, ...) | project-configured compile method | when configured |
 
-`.tex` files are read as UTF-8 with a latin-1 fallback. AASTeX v7 documents work against the `aastex701` class (TeX Live 2022 does not ship it — install it into `TEXMFHOME`); the live test self-skips when `kpsewhich aastex701.cls` finds nothing.
+`.tex` files are read as UTF-8 with a latin-1 fallback. AASTeX v7 documents work against the `aastex701` class, which TeX Live 2022 does not ship: like real AASTeX papers, the live test carries the class file next to the sources (`tests/submit/example/aastex701.cls`, the unmodified LPPL-licensed AASTeX v7.0.1 class — TeX searches the working directory first, so the project's copy is the one used).
 
 ## Testing
 
