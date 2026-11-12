@@ -77,4 +77,4 @@ External CLI failures (`arxiv_latex_cleaner`, `latexpand`) abort with the tool's
 
 ## Testing
 
-`tests/test_submit_*.py` covers each step with the external CLIs faked (`FakeExternals` in `test_submit_prepare.py`, subprocess monkeypatching elsewhere). Two live integration tests run the full pipeline with the real toolchain and self-skip when it (or `aastex701.cls`) is missing: one on a small `article` project with figures and a `.bbl`, one on the AASTeX v7 sample (`tests/example/sample7.tex`, class rewritten to `aastex701`) through the default in-project output.
+Tests live in `tests/` mirroring the package layout (`tests/submit/`, `tests/bib/`, ...); the submit modules are covered in `tests/submit/` with the external CLIs faked (`FakeExternals` in `test_prepare.py`, subprocess monkeypatching elsewhere). Two live integration tests run the full pipeline with the real toolchain and self-skip when it (or `aastex701.cls`) is missing: one on a small `article` project with figures and a `.bbl`, one on the AASTeX v7 sample (`tests/submit/example/sample7.tex`, class rewritten to `aastex701`) through the default in-project output.

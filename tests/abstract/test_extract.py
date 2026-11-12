@@ -409,7 +409,7 @@ We use \mycmd{} and \mytt{} with \lesssim 100 pc. % a comment
         assert "comment" not in result
 
     def test_integration_sample7(self) -> None:
-        sample = Path(__file__).parent / "example" / "sample7.tex"
+        sample = Path(__file__).parent.parent / "submit" / "example" / "sample7.tex"
         if not sample.exists():
             pytest.skip("sample7.tex not found")
         result = extract_abstract_from_tex(str(sample))
