@@ -7,6 +7,8 @@ Notable changes, newest first.
 ### Added
 - `submit --compile-method FILE`: pin the verification build with an explicit command list — one shell-style command per line (`#` comments and blank lines skipped), placeholders `%DOC%` `%DOCFILE%` `%DIR%` `%OUTDIR%` supported. Priority: the file over the `.vscode` recipe over the default; file problems are errors, not fallbacks.
 - `submit --flatten-figures` also rewrites the AASTeX figure macros (`\plotone`, `\plottwo`, `\plotfiddle`, and the gridline family `\fig`/`\leftfig`/`\rightfig`/`\boxedfig`/`\rotatefig`) when their file argument names a moved figure.
+- `submit` prunes subdirectory images that no figure command of the flattened file resolves to (cargo from stale submission copies and figure staging trees — they no longer ship and no longer collide in `--flatten-figures`); root-level files are exempt because classes load files like AASTeX's `orcid-ID.png` conditionally from the working directory.
+- `submit` restores root images that `arxiv_latex_cleaner` drops for the same reason: AASTeX loads `orcid-ID.png` from the working directory only for ORCID-carrying authors, and the missing icon visibly changes the typeset author line (caught as a verification word-stream difference on a real paper).
 
 ### Changed
 - `submit` verification requires the project's own `<stem>.pdf`: the pipeline never compiles the original project anymore (previously it fell back to an incremental in-place compile when no PDF existed). Compile the project first; `--no-verify` needs no PDF.

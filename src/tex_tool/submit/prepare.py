@@ -8,12 +8,15 @@ The original project is never modified — every step runs on a temp copy:
    next to the main file), and copies images at their original resolution.
 2. ``latexpand`` flattens ``\\input``/``\\include`` into the single main
    ``.tex``; the leftover ``.tex`` files are deleted.
-3. With ``--flatten-figures``: subdirectory images move to the output root
+3. Subdirectory images no figure command of the flattened file resolves
+   to are pruned (cargo from stale trees — old submission copies, figure
+   staging directories); files at the output root stay.
+4. With ``--flatten-figures``: subdirectory images move to the output root
    and ``\\includegraphics``/``\\graphicspath`` references are rewritten.
-4. Target-specific line numbers: checked, never edited — ``arxiv`` refuses
+5. Target-specific line numbers: checked, never edited — ``arxiv`` refuses
    a document with line numbers active, ``aas`` refuses one without.
-5. Unused macro definitions are reported (and optionally stripped).
-6. Unless ``--no-verify``: a three-way compile comparison — the original
+6. Unused macro definitions are reported (and optionally stripped).
+7. Unless ``--no-verify``: a three-way compile comparison — the original
    project (through its existing ``<stem>.pdf``, which the user's own build
    must have produced — the pipeline never compiles the original), the
    staged copy, and the flattened output — with the compile method taken
@@ -33,7 +36,7 @@ import time
 from typing import Optional
 
 from tex_tool.submit import linenumbers
-from tex_tool.submit.figs import flatten_figures
+from tex_tool.submit.figs import IMAGE_SUFFIXES, flatten_figures, unreferenced_images
 from tex_tool.submit.macros import scan_unused, strip_unused
 from tex_tool.submit.verify import (
     BUILD_ARTIFACT_SUFFIXES,
@@ -123,6 +126,61 @@ def _flatten(clean_out: Path, main_name: str) -> None:
     for tex in clean_out.rglob("*.tex"):
         if tex.name != main_name:
             tex.unlink()
+    for directory in sorted(
+        (p for p in clean_out.rglob("*") if p.is_dir()),
+        key=lambda p: len(p.parts),
+        reverse=True,
+    ):
+        if not any(directory.iterdir()):
+            directory.rmdir()
+
+
+def _restore_root_images(stage: Path, clean_out: Path) -> None:
+    """Re-copy root images the cleaner dropped; classes load them conditionally.
+
+    ``arxiv_latex_cleaner`` drops images its reference scan cannot see;
+    AASTeX loads ``orcid-ID.png`` (and ``CoFirstAuthor.png``) from the
+    working directory only when an author carries the matching key — the
+    exact blind spot, and the missing icon visibly changes the typeset
+    author line. Root images of the original project therefore always
+    ship, mirroring the pruning exemption for the output root.
+    """
+    for path in sorted(stage.iterdir()):
+        if (
+            path.is_file()
+            and path.suffix.lower() in IMAGE_SUFFIXES
+            and not (clean_out / path.name).exists()
+        ):
+            shutil.copy2(path, clean_out / path.name)
+            print(f"Restored {path.name} (root image; classes may load it conditionally).")
+
+
+def _prune_unreferenced(clean_out: Path, main_name: str) -> None:
+    """Drop subdirectory images the flattened main file never references.
+
+    Runs right after latexpand, when the single flattened file is the
+    whole document: a subdirectory image no figure command resolves to is
+    cargo from stale trees (old submission copies, figure staging
+    directories) and must not ship — and would collide when
+    ``--flatten-figures`` moves it to the root. Root files are exempt
+    (``unreferenced_images`` never lists them).
+    """
+    _, encoding = _read_tex(clean_out / main_name)
+    dropped = []
+    for image in unreferenced_images(clean_out, main_name, encoding):
+        dropped.append(image.relative_to(clean_out).as_posix())
+        image.unlink()
+    if not dropped:
+        return
+    counts: dict[str, int] = {}
+    for rel in dropped:
+        top = rel.split("/", 1)[0]
+        counts[top] = counts.get(top, 0) + 1
+    for top, count in sorted(counts.items()):
+        print(
+            f"Pruned {count} unreferenced image(s) under {top}/ "
+            f"(no figure command of the flattened {main_name} resolves to them)."
+        )
     for directory in sorted(
         (p for p in clean_out.rglob("*") if p.is_dir()),
         key=lambda p: len(p.parts),
@@ -261,6 +319,7 @@ def _process_copy(
     """Run the in-copy processing steps on the cleaner output tree."""
     print(f"Flattening with latexpand ({main_name}) ...")
     _flatten(clean_out, main_name)
+    _prune_unreferenced(clean_out, main_name)
     if flatten_figs:
         for line in flatten_figures(clean_out, main_name):
             print(f"Figures: {line}")
@@ -331,6 +390,7 @@ def prepare_submission(
 
         print(f"Running arxiv_latex_cleaner on a copy of {project} ...")
         clean_out = _run_cleaner(stage)
+        _restore_root_images(stage, clean_out)
         _process_copy(clean_out, main_name, target, flatten_figs, strip_unused)
 
         if output.exists():

@@ -64,6 +64,68 @@ def _normalized(argument: str) -> str:
     return cleaned
 
 
+def _figure_arguments(text: str) -> set[str]:
+    """Normalized file arguments of every figure command in *text*."""
+    arguments: set[str] = set()
+    for match in _INCLUDEGRAPHICS.finditer(text):
+        arguments.add(_normalized(match.group(1)))
+    for pattern, _file_args in _PLOT_COMMANDS:
+        for match in pattern.finditer(text):
+            for group in range(1, (match.lastindex or 0) + 1):
+                arguments.add(_normalized(match.group(group)))
+    return arguments
+
+
+def graphicspath_dirs(text: str) -> set[str]:
+    """Directories the ``\\graphicspath`` statements of *text* declare.
+
+    The working directory ``.`` is always included — it is where graphicx
+    resolves bare names when no ``\\graphicspath`` is declared.
+    """
+    dirs = {"."}
+    for statement in _GRAPHICSPATH.finditer(text):
+        for entry in _PATH_ENTRY.findall(statement.group(1)):
+            normalized = _normalized(entry).rstrip("/")
+            dirs.add(normalized or ".")
+    return dirs
+
+
+def unreferenced_images(tree: Path, main_name: str, encoding: str = "utf-8") -> list[Path]:
+    """Subdirectory images of *tree* no figure command of the main file resolves to.
+
+    Resolution mirrors graphicx: an argument carrying a directory matches
+    only that exact path (with or without extension); a bare argument
+    matches by name or stem inside a ``\\graphicspath`` directory only.
+    Images at the tree root are never listed — classes load root files
+    conditionally (AASTeX picks up ``orcid-ID.png`` that way), beyond
+    what a scan of the main file sees.
+    """
+    text = (tree / main_name).read_text(encoding=encoding)
+    arguments = {argument.casefold() for argument in _figure_arguments(text)}
+    dirs = {entry.casefold() for entry in graphicspath_dirs(text)}
+    unreferenced = []
+    for path in sorted(tree.rglob("*")):
+        if not path.is_file() or path.parent == tree or path.suffix.lower() not in IMAGE_SUFFIXES:
+            continue
+        rel = path.relative_to(tree).as_posix()
+        directory = rel.rsplit("/", 1)[0] if "/" in rel else "."
+        name, stem = path.name.casefold(), path.stem.casefold()
+        rel_cf = rel.casefold()
+        suffixless = rel_cf[: -len(path.suffix)].casefold() if path.suffix else rel_cf
+        resolved = any(
+            ("/" in argument and argument in (rel_cf, suffixless))
+            or (
+                "/" not in argument
+                and directory.casefold() in dirs
+                and argument in (name, stem)
+            )
+            for argument in arguments
+        )
+        if not resolved:
+            unreferenced.append(path)
+    return unreferenced
+
+
 def flatten_figures(tree: Path, main_name: str, encoding: str = "utf-8") -> list[str]:
     """Move every subdirectory image of *tree* to its root; rewrite references.
 

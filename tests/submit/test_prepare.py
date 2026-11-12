@@ -54,8 +54,9 @@ class FakeExternals:
             stage = Path(cmd[1])
             out = Path(f"{stage}_arXiv")
             out.mkdir()
-            shutil.copytree(stage / "sec", out / "sec")
-            shutil.copytree(stage / "figs", out / "figs")
+            for child in sorted(stage.iterdir()):
+                if child.is_dir():
+                    shutil.copytree(child, out / child.name)
             for name in ("main.tex", "main.bbl", "draft_notes.tex"):
                 if (stage / name).exists():
                     shutil.copy2(stage / name, out / name)
@@ -145,6 +146,59 @@ class TestPrepare:
         flat = (out / "main.tex").read_text(encoding="utf-8")
         assert "\\newcommand{\\unused}{X}" not in flat
         assert "\\newcommand{\\keepme}{K}" in flat
+
+    def test_unreferenced_subdir_images_are_pruned(
+        self, tmp_path: Path, fake_externals: FakeExternals, capsys: pytest.CaptureFixture
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        (project / "old_submit").mkdir()
+        (project / "old_submit" / "fig1.pdf").write_bytes(b"%PDF-copy")  # stale tree copy
+        (project / "old_submit" / "extra.pdf").write_bytes(b"%PDF-extra")
+        (project / "figs" / "unrelated.pdf").write_bytes(b"%PDF-unrel")
+        out = tmp_path / "o"
+
+        prepare_submission(str(project), output_dir=str(out), flatten_figs=True, verify=False)
+
+        # only figures/fig1.pdf is referenced (explicit path in main.tex)
+        assert (out / "fig1.pdf").read_bytes() == b"%PDF-fake-original"
+        assert not (out / "extra.pdf").exists()
+        assert not (out / "unrelated.pdf").exists()
+        assert not (out / "old_submit").exists()  # emptied directory removed
+        assert "Pruned 2 unreferenced image(s) under old_submit/" in capsys.readouterr().out
+
+    def test_bare_graphicspath_reference_keeps_subdir_image(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        # the real-paper shape: images in figures/, referenced by bare name
+        project = make_project(tmp_path, lineno=False)
+        (project / "main.tex").write_text(
+            (project / "main.tex")
+            .read_text(encoding="utf-8")
+            .replace(
+                "\\includegraphics{figs/fig1.pdf}",
+                "\\graphicspath{{figs/}}\n\\includegraphics{fig1}",
+            ),
+            encoding="utf-8",
+        )
+        out = tmp_path / "o"
+
+        prepare_submission(str(project), output_dir=str(out), flatten_figs=True, verify=False)
+
+        assert (out / "fig1.pdf").read_bytes() == b"%PDF-fake-original"
+
+    def test_root_images_survive_cleaner_and_pruning(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        # classes load root files conditionally (AASTeX's orcid-ID.png):
+        # the cleaner drops them (its scan cannot see the class), the
+        # pipeline restores them, and pruning never touches the root
+        project = make_project(tmp_path, lineno=False)
+        (project / "orcid-ID.png").write_bytes(b"PNG")
+        out = tmp_path / "o"
+
+        prepare_submission(str(project), output_dir=str(out), verify=False)
+
+        assert (out / "orcid-ID.png").read_bytes() == b"PNG"
 
     def test_aas_requires_line_numbers(self, tmp_path: Path, fake_externals: FakeExternals) -> None:
         project = make_project(tmp_path, lineno=False)
