@@ -52,7 +52,7 @@ With verification enabled (the default), the command reads one PDF and compiles 
 
 Original vs staged copy validates the *compile method* (a faithful copy that builds differently means the method fails to reproduce the project's own build — or the project's PDF is stale, which the failure message suggests checking). Staged copy vs output validates the *processing*. Each leg prints its own PASS line or fails with word counts and the first differing tokens. After verification the deliverable's build artifacts are removed.
 
-`--keep-pdf` keeps the one artifact worth looking at: `<stem>.pdf`, compiled from the flattened output, stays in the output directory — also when a leg fails, so the deliverable can be inspected. The flag means the same without verification: `--no-verify --keep-pdf` compiles the flattened output once, with the resolved compile method and no comparison, and keeps that PDF; `--no-verify` on its own compiles nothing and needs neither the toolchain nor the project's own PDF.
+`--keep-pdf` keeps the one artifact worth looking at: `<stem>.pdf`, compiled from the flattened output, stays in the output directory — also when a leg fails, so the deliverable can be inspected. It is a build artifact, not part of the TeX source. The flag means the same without verification: `--no-verify --keep-pdf` compiles the flattened output once, with the resolved compile method and no comparison, and keeps that PDF; `--no-verify` on its own compiles nothing and needs neither the toolchain nor the project's own PDF.
 
 ### Compile method resolution
 
@@ -78,7 +78,7 @@ A `.vscode` configuration that cannot be translated — missing, unparseable, to
 | `--target arxiv` with active line numbers | refuses, lists the mechanisms to remove |
 | `--target aas` without active line numbers | refuses, asks for the `linenumbers` option |
 | flattened file with ≠ 1 `\documentclass` | fails the run |
-| `--compile-method` file missing, empty, or with an unsupported placeholder | refuses, naming the file and line |
+| a compile-method file (`--compile-method`, or `.tex-tool/compile-method.txt`) missing, empty, or with an unsupported placeholder | refuses, naming the file and line |
 | a `--hold` or `--ignore` file that does not exist | refuses, naming the file |
 | an invalid `re:` pattern in a list file | refuses, naming the file and line |
 | an ignore pattern matching the main file or the `.bbl` a `\bibliography` document needs | refuses, naming the pattern and the file; nothing is written |
@@ -96,7 +96,7 @@ External CLI failures (`arxiv_latex_cleaner`, `latexpand`) abort with the tool's
 | `latexpand` | `\input`/`\include` flattening | always |
 | `pdflatex` | default compile method | verification |
 | `pdftotext` | PDF text extraction | verification |
-| recipe commands (`latexmk`, `xelatex`, ...) | configured compile method | when configured (`.vscode` recipe or `--compile-method` file) |
+| recipe commands (`latexmk`, `xelatex`, ...) | configured compile method | when configured (a compile-method file or a `.vscode` recipe) |
 
 `.tex` files are read as UTF-8 with a latin-1 fallback. AASTeX v7 documents work against the `aastex701` class, which TeX Live 2022 does not ship: like real AASTeX papers, the live test carries the class file next to the sources (`tests/submit/example/aastex701.cls`, the unmodified LPPL-licensed AASTeX v7.0.1 class — TeX searches the working directory first, so the project's copy is the one used).
 

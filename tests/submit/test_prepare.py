@@ -463,6 +463,7 @@ class TestRetention:
         assert not [rel for rel in shipped if rel.startswith((".git/", ".tex-tool/"))]
         assert "refs.bib" in shipped
         assert "orcid-ID.png" in shipped
+        assert "sec/intro.tex" in shipped  # unconditional: an inlined file ships again
 
     def test_unmatched_patterns_are_noted(
         self, tmp_path: Path, fake_externals: FakeExternals, capsys: pytest.CaptureFixture

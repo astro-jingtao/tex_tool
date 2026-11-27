@@ -10,7 +10,7 @@ A file **ships** when it belongs to the auto-discovered content or matches a pat
 
 ```mermaid
 flowchart TD
-    file(["A project file, by relative path"]) --> required{"Main file, or the .bbl of a<br>bibliography document?"}
+    file(["A project file, by relative path"]) --> required{"Main file, or the .bbl<br>required by the document?"}
     required -- yes --> keepmain["Ships: required<br>an ignore match is an error"]
     required -- no --> ignored{"Matches an<br>ignore pattern?"}
     ignored -- yes --> out["Stays behind: ignored"]
@@ -62,7 +62,9 @@ The limit: the ignore list cannot remove a file the submission is defined by —
 
 ### Where held files land
 
-A held file keeps its project-relative path in the deliverable. The one exception follows `--flatten-figures`, which moves every image in a subdirectory to the output root — a held image moves with the others; only figure commands are rewritten, so a reference to it written in another command must name it from the root.
+A held file keeps its project-relative path in the deliverable, with one exception: `--flatten-figures` moves every subdirectory image to the output root, a held image included. Only figure commands are rewritten, so a held image that another command names by its directory path loses that reference.
+
+Hold is unconditional in both directions. A pattern that matches a `.tex` file `latexpand` inlined ships the original beside the flattened file — `hold.txt` reading `*` hands the deliverable every project file it can reach.
 
 ## The configuration directory
 
@@ -148,4 +150,4 @@ orcid-ID.png
 | `aasjournal.bst`, `refs.bib`, `Makefile` | no | nothing names them |
 | `online_figures/`, `to_submit/` | no | no figure command resolves to them |
 
-The run reports `Files kept: 6 — 2 figure(s), class aastex701.cls, bbl main.bbl, held orcid-ID.png` and lists the files that stayed behind. To keep the bibliography style as well, `aasjournal.bst` joins `hold.txt`; to drop a figure the document still references, `ignore.txt` names it.
+The run reports `Files kept: 6 — 2 figure(s), class aastex701.cls, bbl main.bbl, held orcid-ID.png` and lists the files that stayed behind. To keep the bibliography style as well, `aasjournal.bst` joins `hold.txt`. To leave a file out that auto-discovery would keep, `ignore.txt` names it — an ignored file the document does need then fails the verification compile.

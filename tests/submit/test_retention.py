@@ -25,6 +25,7 @@ TEXT = r"""\documentclass[twocolumn]{aastex701}
 \includegraphics{fig1.pdf}
 \includegraphics[width=\textwidth]{plots/fig2}
 \includegraphics*{schemes/logo.png}
+\includegraphics{schemes/diagram}
 \end{document}
 """
 PROJECT = [
@@ -38,12 +39,14 @@ PROJECT = [
     "orcid-ID.png",
     "plots/fig2.pdf",
     "refs.bib",
+    "schemes/diagram.eps",
     "schemes/logo.png",
 ]
 AUTO_DISCOVERED = {
     "main.tex": MAIN,
     "figures/fig1.pdf": FIGURE,
     "plots/fig2.pdf": FIGURE,
+    "schemes/diagram.eps": FIGURE,
     "schemes/logo.png": FIGURE,
     "aastex701.cls": CLASS,
     "main.bbl": BBL,
@@ -73,6 +76,9 @@ class TestParsePatterns:
         patterns = parse_patterns("# a comment\n\nMakefile\n  *.bst  \n", "hold.txt")
 
         assert [pattern.text for pattern in patterns] == ["Makefile", "*.bst"]
+
+    def test_only_comments_give_no_patterns(self) -> None:
+        assert parse_patterns("# nothing held\n\n", "hold.txt") == ()
 
     def test_glob_matches_the_whole_path_and_crosses_slashes(self) -> None:
         star, name = parse_patterns("*.pdf\nfig1.pdf\n", "hold.txt")
@@ -140,6 +146,7 @@ class TestPlanRetention:
         assert origins(result) == {
             "main.tex": MAIN,
             "plots/fig2.pdf": FIGURE,
+            "schemes/diagram.eps": FIGURE,
             "schemes/logo.png": FIGURE,
             "main.bbl": BBL,
             "Makefile": HOLD,
@@ -199,7 +206,7 @@ class TestDescribe:
         lines = describe(plan(hold="Makefile\norcid-ID.png\n", ignore="re:^figures/unused\n"))
 
         assert lines == [
-            "Files kept: 8 — 3 figure(s), class aastex701.cls, bbl main.bbl, "
+            "Files kept: 9 — 4 figure(s), class aastex701.cls, bbl main.bbl, "
             "held Makefile, orcid-ID.png",
             "Not shipped, project root: article.cls, refs.bib",
             "Ignored — figures/unused.pdf (re:^figures/unused)",
