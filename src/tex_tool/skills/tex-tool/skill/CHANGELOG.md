@@ -7,7 +7,7 @@ Notable changes, newest first.
 ### Added
 
 - `submit` file retention: the deliverable keeps exactly `(auto-discovered ∪ hold) − ignore`. Auto-discovered content is the flattened file, the images its figure commands resolve to, the `.cls` named by `\documentclass`, and the `<stem>.bbl` beside the main file. Two user lists add and remove project files unconditionally: `.tex-tool/hold.txt` and `.tex-tool/ignore.txt` inside the project, or the files `--hold FILE`/`--ignore FILE` name. One glob or `re:` regular expression per line, matched against the project-relative path; the run prints what shipped by which source and what stayed behind.
-- Per-project configuration directory `.tex-tool/` with fixed file names (`hold.txt`, `ignore.txt`); a flag naming a file replaces the directory's file of that kind.
+- Per-project configuration directory `.tex-tool/` with fixed file names (`compile-method.txt`, `hold.txt`, `ignore.txt`); a flag naming a file replaces the directory's file of that kind. The compile method now comes from `--compile-method FILE`, else `.tex-tool/compile-method.txt`, else the VSCode recipe, else the default.
 
 ### Changed
 

@@ -600,6 +600,41 @@ class TestVerify:
         assert seen_steps[0][0].command == "xelatex"
         assert "(--compile-method mine.txt)" in capsys.readouterr().out
 
+    def test_compile_method_in_config_directory_is_used(
+        self,
+        tmp_path: Path,
+        fake_externals: FakeExternals,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture,
+    ) -> None:
+        # .tex-tool/compile-method.txt outranks the .vscode recipe and never ships
+        project = make_project(tmp_path, lineno=False)
+        (project / ".vscode").mkdir()
+        (project / ".vscode" / "settings.json").write_text(
+            '{"latex-workshop.latex.tools": ['
+            '{"name": "mk", "command": "latexmk", "args": ["-pdf", "%DOC%"]}], '
+            '"latex-workshop.latex.recipes": [{"name": "r", "tools": ["mk"]}]}',
+            encoding="utf-8",
+        )
+        (project / ".tex-tool").mkdir()
+        (project / ".tex-tool" / "compile-method.txt").write_text(
+            "xelatex %DOC%.tex\n", encoding="utf-8"
+        )
+        seen_steps = []
+        monkeypatch.setattr(
+            "tex_tool.submit.prepare.compile_and_extract",
+            lambda _dir, _stem, steps: seen_steps.append(steps) or "same words",
+        )
+        monkeypatch.setattr("tex_tool.submit.prepare.pdf_text", lambda _pdf: "same words")
+        out = tmp_path / "o"
+
+        run_submit(project, out)
+
+        assert len(seen_steps) == 2
+        assert seen_steps[0][0].command == "xelatex"
+        assert "(.tex-tool/compile-method.txt)" in capsys.readouterr().out
+        assert files(out) == ["aastex701.cls", "figs/fig1.pdf", "main.bbl", "main.tex"]
+
     def test_compile_method_file_missing_fails(
         self, tmp_path: Path, fake_externals: FakeExternals
     ) -> None:

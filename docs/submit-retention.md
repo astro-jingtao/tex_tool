@@ -70,6 +70,7 @@ A held file keeps its project-relative path in the deliverable. The one exceptio
 
 | File | Content | Read when |
 | --- | --- | --- |
+| `compile-method.txt` | The verification build, one command per line — see [compile method resolution](submit.md#compile-method-resolution). | Present, or `--compile-method` names another file; only when a compile runs. |
 | `hold.txt` | Hold patterns. | Present, or `--hold` names another file. |
 | `ignore.txt` | Ignore patterns. | Present, or `--ignore` names another file. |
 

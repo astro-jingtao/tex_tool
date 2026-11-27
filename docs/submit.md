@@ -22,6 +22,7 @@ tex-tool submit PROJECT_DIR [-o OUT] [--main FILE] [--target arxiv|aas]
 
 | File | Replaced by | Content |
 | --- | --- | --- |
+| `compile-method.txt` | `--compile-method FILE` | The verification build: one command per line |
 | `hold.txt` | `--hold FILE` | Patterns of project files that ship unconditionally |
 | `ignore.txt` | `--ignore FILE` | Patterns of project files that never ship |
 
@@ -55,7 +56,7 @@ Original vs staged copy validates the *compile method* (a faithful copy that bui
 
 By descending priority:
 
-1. **`--compile-method FILE`** — an explicit file, one command per line (shell-style splitting; blank lines and `#` comments are skipped), the lines together forming the command group that builds the project. The placeholders of the VSCode translation apply (`%DIR%`/`%OUTDIR%` → `.`, `%DOC%`/`%DOCFILE%` → the main stem at run time). Problems — a missing file, an unsupported placeholder, a file with no commands — are errors naming the line; an explicit file never silently falls back.
+1. **A compile-method file** — the one `--compile-method FILE` names, else `.tex-tool/compile-method.txt` when the project carries one. One command per line (shell-style splitting; blank lines and `#` comments are skipped), the lines together forming the command group that builds the project. The placeholders of the VSCode translation apply (`%DIR%`/`%OUTDIR%` → `.`, `%DOC%`/`%DOCFILE%` → the main stem at run time). Problems — a missing file, an unsupported placeholder, a file with no commands — are errors naming the line; a compile-method file never silently falls back.
 2. **The project's `.vscode/settings.json`** (LaTeX Workshop configuration) when it can be translated:
 
 - the recipe named by `latex-workshop.latex.recipe.default` when it matches one, otherwise the first recipe;

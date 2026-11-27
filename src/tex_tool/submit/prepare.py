@@ -22,7 +22,8 @@ The original project is never modified — every step runs on a temp copy:
    project (through its existing ``<stem>.pdf``, which the user's own build
    must have produced — the pipeline never compiles the original), the
    staged copy, and the flattened output — with the compile method taken
-   from ``--compile-method FILE`` when given, else the project's VSCode
+   from ``--compile-method FILE`` when given, else the project's
+   ``.tex-tool/compile-method.txt`` when present, else the project's VSCode
    LaTeX Workshop settings when usable (default fallback: pdflatex twice).
    Original vs staged copy validates the method; staged copy vs output
    validates the processing.
@@ -41,6 +42,7 @@ from typing import Optional
 
 from tex_tool.submit import linenumbers
 from tex_tool.submit.config import (
+    COMPILE_METHOD_FILENAME,
     CONFIG_DIRNAME,
     HOLD_FILENAME,
     IGNORE_FILENAME,
@@ -257,8 +259,9 @@ def _verify(
     validates the flatten + clean processing. The original project is never
     compiled by the pipeline: it enters only through its existing PDF,
     which the user's own build must have produced. The method comes from
-    *method_file* (``--compile-method``) when given, else the project's
-    VSCode settings, else the default.
+    *method_file* — the file ``--compile-method`` names, else
+    ``.tex-tool/compile-method.txt`` when the project carries one — else
+    the project's VSCode settings, else the default.
     """
     steps, method = resolve_compile_method(project, method_file)
     print(f"Verifying (compile method: {method}) ...")
@@ -408,6 +411,7 @@ def prepare_submission(project_dir: str, options: SubmitOptions = DEFAULT_OPTION
     stem = Path(main_name).stem
     hold = load_patterns(resolve_config_file(project, options.hold, HOLD_FILENAME))
     ignore = load_patterns(resolve_config_file(project, options.ignore, IGNORE_FILENAME))
+    method_file = resolve_config_file(project, options.compile_method, COMPILE_METHOD_FILENAME)
 
     with tempfile.TemporaryDirectory(prefix="tex_tool-submit-") as tmpdir:
         stage = Path(tmpdir) / "project"
@@ -420,13 +424,7 @@ def prepare_submission(project_dir: str, options: SubmitOptions = DEFAULT_OPTION
         _finish_copy(clean_out, main_name, options)
         _place_output(clean_out, output, project, main_name)
         if options.verify:
-            _verify(
-                project,
-                stage,
-                output,
-                stem,
-                Path(options.compile_method) if options.compile_method else None,
-            )
+            _verify(project, stage, output, stem, method_file)
 
     print(f"Submission-ready copy: {output}")
     for path in sorted(p.relative_to(output).as_posix() for p in output.rglob("*")):
@@ -466,7 +464,8 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> None:
     parser.add_argument(
         "--compile-method",
         metavar="FILE",
-        help="compile-method file, one command per line (overrides the .vscode recipe; "
+        help="compile-method file, one command per line (default: .tex-tool/compile-method.txt "
+        "when present; overrides the .vscode recipe; "
         "placeholders %%DOC%% %%DOCFILE%% %%DIR%% %%OUTDIR%% supported)",
     )
     parser.add_argument(

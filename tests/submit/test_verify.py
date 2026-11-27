@@ -164,14 +164,12 @@ class TestParseCompileMethodFile:
             encoding="utf-8",
         )
 
-        steps, description = parse_compile_method_file(method)
+        steps = parse_compile_method_file(method)
 
         assert steps == (
             CompileStep("latexmk", ("-pdf", "-outdir=.", "%DOC%")),
             CompileStep("pdflatex", ("-interaction=nonstopmode", "-note=two words", "%DOC%.tex")),
         )
-        assert "(--compile-method build.txt)" in description
-        assert "latexmk" in description
 
     def test_missing_file_is_an_error(self, tmp_path: Path) -> None:
         with pytest.raises(ValueError, match="not found"):
@@ -193,8 +191,16 @@ class TestParseCompileMethodFile:
 
 
 class TestResolveCompileMethod:
-    def test_method_file_beats_vscode_and_default(self, tmp_path: Path) -> None:
+    def write_configured_method(self, project: Path, text: str) -> Path:
+        config = project / ".tex-tool"
+        config.mkdir(exist_ok=True)
+        path = config / "compile-method.txt"
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_explicit_file_beats_config_directory_and_vscode(self, tmp_path: Path) -> None:
         write_settings(tmp_path, LATEXMK_SETTINGS)
+        self.write_configured_method(tmp_path, "lualatex %DOC%.tex\n")
         method = tmp_path / "mine.txt"
         method.write_text("xelatex %DOC%.tex\n", encoding="utf-8")
 
@@ -202,11 +208,27 @@ class TestResolveCompileMethod:
 
         assert steps == (CompileStep("xelatex", ("%DOC%.tex",)),)
         assert "--compile-method" in description
+        assert "mine.txt" in description
 
-    def test_without_file_the_vscode_recipe_applies(self, tmp_path: Path) -> None:
+    def test_config_directory_file_beats_vscode(self, tmp_path: Path) -> None:
+        write_settings(tmp_path, LATEXMK_SETTINGS)
+        configured = self.write_configured_method(tmp_path, "xelatex %DOC%.tex\n")
+
+        steps, description = resolve_compile_method(tmp_path, configured)
+
+        assert steps == (CompileStep("xelatex", ("%DOC%.tex",)),)
+        assert "(.tex-tool/compile-method.txt)" in description
+
+    def test_without_any_file_the_vscode_recipe_applies(self, tmp_path: Path) -> None:
         write_settings(tmp_path, LATEXMK_SETTINGS)
 
         assert resolve_compile_method(tmp_path)[0][0].command == "latexmk"
+
+    def test_config_directory_file_problems_are_errors(self, tmp_path: Path) -> None:
+        configured = self.write_configured_method(tmp_path, "pdflatex %RELATIVE_DOC%\n")
+
+        with pytest.raises(ValueError, match=r"line 1.*%RELATIVE_DOC%"):
+            resolve_compile_method(tmp_path, configured)
 
 
 class TestCompilePdf:
