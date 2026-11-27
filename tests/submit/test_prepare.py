@@ -27,6 +27,13 @@ INLINE_BIBLIOGRAPHY = r"""\begin{thebibliography}{1}
 \bibitem{x} Someone. Something.
 \end{thebibliography}
 """
+# How a document carries its bibliography: the text replacing MAIN_TEX's
+# \bibliography line, and whether the document then needs a <stem>.bbl.
+BIBLIOGRAPHIES = {
+    "external": ("\\bibliography{refs}\n", True),
+    "inline": (INLINE_BIBLIOGRAPHY.rstrip("\n") + "\n", False),
+    "none": ("", False),
+}
 
 
 def make_project(tmp_path: Path, *, lineno: bool = True) -> Path:
@@ -205,23 +212,6 @@ class TestPrepare:
 
         with pytest.raises(ValueError, match="\\.bbl"):
             run_submit(project, tmp_path / "o", verify=False)
-
-    def test_no_bibliography_needs_no_bbl(
-        self, tmp_path: Path, fake_externals: FakeExternals
-    ) -> None:
-        project = make_project(tmp_path, lineno=False)
-        (project / "main.bbl").unlink()
-        (project / "refs.bib").unlink()
-        (project / "main.tex").write_text(
-            MAIN_TEX.replace("[linenumbers]", "", 1).replace(
-                "\\bibliography{refs}", INLINE_BIBLIOGRAPHY.rstrip("\n")
-            ),
-            encoding="utf-8",
-        )
-
-        run_submit(project, tmp_path / "o", verify=False)
-
-        assert files(tmp_path / "o") == ["aastex701.cls", "figs/fig1.pdf", "main.tex"]
 
     def test_default_output_is_timestamped_submit_dir(
         self, tmp_path: Path, fake_externals: FakeExternals
@@ -505,6 +495,43 @@ class TestRetention:
 
 
 class TestVerify:
+    @pytest.mark.parametrize("bibliography", sorted(BIBLIOGRAPHIES))
+    def test_bibliography_states_pass_verification(
+        self,
+        tmp_path: Path,
+        fake_externals: FakeExternals,
+        monkeypatch: pytest.MonkeyPatch,
+        bibliography: str,
+    ) -> None:
+        # a document with an external .bib + .bbl, one with an inline
+        # thebibliography, and one without any bibliography all go through
+        # verification; each ships exactly the bibliography it has
+        source, needs_bbl = BIBLIOGRAPHIES[bibliography]
+        project = make_project(tmp_path, lineno=False)
+        (project / "main.tex").write_text(
+            MAIN_TEX.replace("[linenumbers]", "", 1).replace("\\bibliography{refs}\n", source),
+            encoding="utf-8",
+        )
+        if not needs_bbl:
+            (project / "main.bbl").unlink()
+            (project / "refs.bib").unlink()
+        out = tmp_path / "o"
+        monkeypatch.setattr(
+            "tex_tool.submit.prepare.compile_and_extract", lambda *_args, **_kw: "same words"
+        )
+        monkeypatch.setattr("tex_tool.submit.prepare.pdf_text", lambda _pdf: "same words")
+
+        run_submit(project, out)
+
+        flat = (out / "main.tex").read_text(encoding="utf-8")
+        if bibliography == "none":
+            assert "bibliography" not in flat
+        else:
+            assert source.rstrip("\n") in flat
+        assert files(out) == sorted(
+            ["aastex701.cls", "figs/fig1.pdf", "main.tex"] + (["main.bbl"] if needs_bbl else [])
+        )
+
     def test_pass_cleans_artifacts(
         self,
         tmp_path: Path,
@@ -840,6 +867,8 @@ def _live_tools_present() -> bool:
     not _live_tools_present(), reason="TeX toolchain not installed; live test skipped"
 )
 class TestSubmitLive:
+    """The external-bibliography state (``\\bibliography`` plus a ``.bbl``) on a real toolchain."""
+
     def test_full_pipeline_on_article_project(self, tmp_path: Path) -> None:
         article = tmp_path / "figsrc" / "fig.tex"
         article.parent.mkdir()
@@ -912,12 +941,26 @@ class TestSubmitLive:
 
 
 class TestSubmitLiveAastex701:
-    """End-to-end on the AASTeX v7 sample with the tracked aastex701 class."""
+    """End-to-end on the AASTeX v7 sample skeleton with the tracked aastex701 class.
+
+    The skeleton carries no bibliography; the cases add an inline
+    ``thebibliography`` (the external-bibliography state runs live in
+    ``TestSubmitLive`` on the article project).
+    """
+
+    INLINE_BIBLIOGRAPHY = (
+        "\n\\begin{thebibliography}{}\n\n"
+        "\\bibitem[Jing et al.(2024)]{Jing2024} Jing, T., Li, C., et al.\\ 2024, \\apj, 000, 1\n\n"
+        "\\end{thebibliography}\n"
+    )
 
     @pytest.mark.skipif(
         not _live_tools_present(), reason="TeX toolchain not installed; live test skipped"
     )
-    def test_full_pipeline_on_sample7(self, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    @pytest.mark.parametrize("bibliography", ["none", "inline"])
+    def test_full_pipeline_on_sample7(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture, bibliography: str
+    ) -> None:
         project = tmp_path / "v7paper"
         project.mkdir()
         fixture = Path(__file__).parent / "example"
@@ -927,21 +970,27 @@ class TestSubmitLiveAastex701:
             .read_text(encoding="latin-1")
             .replace("{aastex7}", "{aastex701}")
         )
+        if bibliography == "inline":
+            text = text.replace("\\end{document}", self.INLINE_BIBLIOGRAPHY + "\\end{document}")
         (project / "sample7.tex").write_text(text, encoding="latin-1")
         # the class file ships inside the project, like real AASTeX papers do;
         # TeX searches the working directory first, so this exact file is used
         shutil.copy2(fixture / "aastex701.cls", project / "aastex701.cls")
-        real_subprocess.run(  # the user's own build: produces the reference PDF
-            ["pdflatex", "-interaction=nonstopmode", "-halt-on-error", "sample7.tex"],
-            cwd=project,
-            check=True,
-            capture_output=True,
-        )
+        for _ in range(2):  # the user's own build: produces the reference PDF
+            real_subprocess.run(
+                ["pdflatex", "-interaction=nonstopmode", "-halt-on-error", "sample7.tex"],
+                cwd=project,
+                check=True,
+                capture_output=True,
+            )
 
         prepare_submission(str(project))  # default output: <project>/submit/<timestamp>
 
         captured = capsys.readouterr().out
         assert "Verify (compile method): PASS" in captured
         assert "Verify (processing): PASS" in captured
+        assert "Not shipped: nothing — every project file ships." in captured
         out = next((project / "submit").iterdir())
         assert files(out) == [".gitignore", "aastex701.cls", "sample7.tex"]
+        flat = (out / "sample7.tex").read_text(encoding="latin-1")
+        assert ("\\begin{thebibliography}" in flat) == (bibliography == "inline")
