@@ -9,7 +9,7 @@ import pytest
 from tex_tool.cli import main
 from tex_tool.submit.figs import IMAGE_SUFFIXES
 from tex_tool.submit.prepare import SubmitOptions, find_main_tex, prepare_submission
-from tex_tool.submit.verify import BUILD_ARTIFACT_SUFFIXES
+from tex_tool.submit.verify import BUILD_ARTIFACT_SUFFIXES, DEFAULT_STEPS
 
 MAIN_TEX = r"""\documentclass[linenumbers]{aastex701}
 % TODO secret note
@@ -547,14 +547,82 @@ class TestVerify:
         assert not compiled  # the refusal comes before any compile
 
     def test_no_verify_runs_without_pdf(
-        self, tmp_path: Path, fake_externals: FakeExternals
+        self, tmp_path: Path, fake_externals: FakeExternals, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         project = make_project(tmp_path, lineno=False)
         (project / "main.pdf").unlink()
+        compiled = []
+        monkeypatch.setattr(
+            "tex_tool.submit.prepare.compile_pdf",
+            lambda *_args, **_kw: compiled.append(1),
+        )
 
         run_submit(project, tmp_path / "o", verify=False)
 
         assert (tmp_path / "o" / "main.tex").is_file()
+        assert not compiled  # nothing is compiled without verification
+
+    def test_keep_pdf_keeps_the_output_pdf(
+        self,
+        tmp_path: Path,
+        fake_externals: FakeExternals,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture,
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        out = tmp_path / "o"
+
+        def fake_extract(dir_path, _stem, _steps):
+            (Path(dir_path) / "main.pdf").write_bytes(b"%PDF-built")
+            (Path(dir_path) / "main.aux").write_text("aux", encoding="utf-8")
+            return "same words"
+
+        monkeypatch.setattr("tex_tool.submit.prepare.compile_and_extract", fake_extract)
+        monkeypatch.setattr("tex_tool.submit.prepare.pdf_text", lambda _pdf: "same words")
+
+        run_submit(project, out, keep_pdf=True)
+
+        assert (out / "main.pdf").read_bytes() == b"%PDF-built"
+        assert not (out / "main.aux").exists()
+        assert "Kept main.pdf in the output directory (--keep-pdf)." in capsys.readouterr().out
+
+    def test_keep_pdf_without_verification_builds_the_output_once(
+        self,
+        tmp_path: Path,
+        fake_externals: FakeExternals,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture,
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        (project / "main.pdf").unlink()  # no verification: the project's PDF is not needed
+        out = tmp_path / "o"
+        built = []
+
+        def fake_compile(dir_path, stem, steps):
+            built.append((Path(dir_path), stem, steps))
+            (Path(dir_path) / f"{stem}.pdf").write_bytes(b"%PDF-built")
+            (Path(dir_path) / f"{stem}.log").write_text("log", encoding="utf-8")
+            return Path(dir_path) / f"{stem}.pdf"
+
+        monkeypatch.setattr("tex_tool.submit.prepare.compile_pdf", fake_compile)
+        compared = []
+        monkeypatch.setattr(
+            "tex_tool.submit.prepare.compile_and_extract",
+            lambda *_args, **_kw: compared.append(1) or "words",
+        )
+        monkeypatch.setattr(
+            "tex_tool.submit.prepare.pdf_text", lambda _pdf: compared.append(1) or "words"
+        )
+
+        run_submit(project, out, verify=False, keep_pdf=True)
+
+        assert built == [(out, "main", DEFAULT_STEPS)]
+        assert (out / "main.pdf").read_bytes() == b"%PDF-built"
+        assert not (out / "main.log").exists()
+        assert not compared
+        captured = capsys.readouterr().out
+        assert "Building main.pdf from the flattened copy (compile method: " in captured
+        assert "Kept main.pdf in the output directory (--keep-pdf)." in captured
 
     def test_project_build_pdf_never_ships(
         self, tmp_path: Path, fake_externals: FakeExternals
@@ -739,6 +807,20 @@ class TestSubmitCli:
 
         assert (out / "main.tex").is_file()
 
+    def test_cli_accepts_keep_pdf_flag(
+        self, tmp_path: Path, fake_externals: FakeExternals, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        out = tmp_path / "o"
+        monkeypatch.setattr(
+            "tex_tool.submit.prepare.compile_pdf",
+            lambda dir_path, stem, _steps: (Path(dir_path) / f"{stem}.pdf").write_bytes(b"PDF"),
+        )
+
+        main(["submit", str(project), "-o", str(out), "--no-verify", "--keep-pdf"])
+
+        assert (out / "main.pdf").read_bytes() == b"PDF"
+
     def test_cli_help_renders_percent_placeholders(self, capsys: pytest.CaptureFixture) -> None:
         # argparse runs help strings through %-formatting: a bare %DOC% crashes it.
         with pytest.raises(SystemExit) as exc:
@@ -811,14 +893,22 @@ class TestSubmitLive:
 
         out = tmp_path / "live_submit"
         prepare_submission(
-            str(project), SubmitOptions(output_dir=str(out), strip_unused_macros=True)
+            str(project),
+            SubmitOptions(output_dir=str(out), strip_unused_macros=True, keep_pdf=True),
         )
 
         flat = (out / "main.tex").read_text(encoding="utf-8")
         assert "lineno" not in flat
         assert "\\deadmacro" not in flat
         assert "Hello intro." in flat
-        assert files(out) == ["data/keep-me.txt", "figs/fig.pdf", "main.bbl", "main.tex"]
+        assert files(out) == [
+            "data/keep-me.txt",
+            "figs/fig.pdf",
+            "main.bbl",
+            "main.pdf",
+            "main.tex",
+        ]
+        assert (out / "main.pdf").read_bytes().startswith(b"%PDF")  # built from the deliverable
 
 
 class TestSubmitLiveAastex701:

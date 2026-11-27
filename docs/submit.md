@@ -6,7 +6,7 @@
 tex-tool submit PROJECT_DIR [-o OUT] [--main FILE] [--target arxiv|aas]
                             [--flatten-figures] [--strip-unused-macros]
                             [--compile-method FILE] [--hold FILE] [--ignore FILE]
-                            [--no-verify]
+                            [--no-verify] [--keep-pdf]
 ```
 
 ## Output placement
@@ -51,6 +51,8 @@ With verification enabled (the default), the command reads one PDF and compiles 
 - **the flattened output** — the deliverable itself, compiled from a clean state.
 
 Original vs staged copy validates the *compile method* (a faithful copy that builds differently means the method fails to reproduce the project's own build — or the project's PDF is stale, which the failure message suggests checking). Staged copy vs output validates the *processing*. Each leg prints its own PASS line or fails with word counts and the first differing tokens. After verification the deliverable's build artifacts are removed.
+
+`--keep-pdf` keeps the one artifact worth looking at: `<stem>.pdf`, compiled from the flattened output, stays in the output directory — also when a leg fails, so the deliverable can be inspected. The flag means the same without verification: `--no-verify --keep-pdf` compiles the flattened output once, with the resolved compile method and no comparison, and keeps that PDF; `--no-verify` on its own compiles nothing and needs neither the toolchain nor the project's own PDF.
 
 ### Compile method resolution
 

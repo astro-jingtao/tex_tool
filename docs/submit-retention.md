@@ -81,7 +81,7 @@ The directory belongs to the tool, not to the document. It is never copied into 
 Three kinds of content are outside the rule altogether — neither listed nor holdable:
 
 - **Build artifacts other than PDFs** — auxiliary files, logs, outlines, of any file stem (`.aux`, `.log`, `.out`, `.blg`, `.fls`, `.fdb_latexmk`, `.toc`, `.lof`, `.lot`, `.spl`, `.nav`, `.snm`, `.vrb`).
-- **The main file's own build artifacts**, its `<stem>.pdf` included: the project's compiled PDF is the user's build, not document content.
+- **The main file's own build artifacts**, its `<stem>.pdf` included: the project's compiled PDF is the user's build, not document content. The PDF `--keep-pdf` leaves in the output directory is a different file — one `submit` compiled from the flattened deliverable itself ([verification](submit.md#verification)).
 - **Tool state** — the configuration directory, `.git/`, the output root.
 
 ## What the run reports

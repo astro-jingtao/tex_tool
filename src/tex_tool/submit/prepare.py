@@ -26,7 +26,9 @@ The original project is never modified — every step runs on a temp copy:
    ``.tex-tool/compile-method.txt`` when present, else the project's VSCode
    LaTeX Workshop settings when usable (default fallback: pdflatex twice).
    Original vs staged copy validates the method; staged copy vs output
-   validates the processing.
+   validates the processing. ``--keep-pdf`` leaves the PDF compiled from
+   the flattened output in the output directory; under ``--no-verify`` the
+   output is compiled once for that purpose.
 """
 
 import argparse
@@ -61,6 +63,7 @@ from tex_tool.submit.retention import (
 from tex_tool.submit.verify import (
     BUILD_ARTIFACT_SUFFIXES,
     compile_and_extract,
+    compile_pdf,
     diff_texts,
     pdf_text,
     resolve_compile_method,
@@ -88,6 +91,7 @@ class SubmitOptions:
     hold: Optional[str] = None
     ignore: Optional[str] = None
     verify: bool = True
+    keep_pdf: bool = False
 
 
 DEFAULT_OPTIONS = SubmitOptions()
@@ -248,7 +252,13 @@ def _strip_linenos_in_tree(root: Path) -> None:
 
 
 def _verify(
-    project: Path, stage: Path, out_dir: Path, stem: str, method_file: Optional[Path]
+    project: Path,
+    stage: Path,
+    out_dir: Path,
+    stem: str,
+    method_file: Optional[Path],
+    *,
+    keep_pdf: bool = False,
 ) -> None:
     """Three-way verify: original project vs staged copy vs processed output.
 
@@ -261,7 +271,8 @@ def _verify(
     which the user's own build must have produced. The method comes from
     *method_file* — the file ``--compile-method`` names, else
     ``.tex-tool/compile-method.txt`` when the project carries one — else
-    the project's VSCode settings, else the default.
+    the project's VSCode settings, else the default. With *keep_pdf*, the
+    PDF compiled from the output stays in the output directory.
     """
     steps, method = resolve_compile_method(project, method_file)
     print(f"Verifying (compile method: {method}) ...")
@@ -275,7 +286,9 @@ def _verify(
     original_label = f"existing {stem}.pdf"
     stage_text = compile_and_extract(stage, stem, steps)
     output_text = compile_and_extract(out_dir, stem, steps)
-    _drop_build_artifacts(out_dir, stem)
+    _drop_build_artifacts(out_dir, stem, keep_pdf=keep_pdf)
+    if keep_pdf:
+        print(f"Kept {stem}.pdf in the output directory (--keep-pdf).")
 
     method_diff = diff_texts(original_text, stage_text)
     if method_diff is None:
@@ -324,11 +337,31 @@ def _stage_copy(project: Path, stage: Path, excluded: set[Path]) -> None:
     shutil.copytree(project, stage, ignore=ignore)
 
 
-def _drop_build_artifacts(directory: Path, stem: str) -> None:
-    """Delete the ``<stem>.*`` build artifacts (aux, log, pdf, ...) under *directory*."""
+def _drop_build_artifacts(directory: Path, stem: str, *, keep_pdf: bool = False) -> None:
+    """Delete the ``<stem>.*`` build artifacts (aux, log, pdf, ...) under *directory*.
+
+    With *keep_pdf*, ``<stem>.pdf`` stays — the PDF compiled from the
+    flattened output, which ``--keep-pdf`` asks to keep.
+    """
     for artifact in directory.glob(f"{stem}.*"):
-        if artifact.suffix in BUILD_ARTIFACT_SUFFIXES:
+        if artifact.suffix in BUILD_ARTIFACT_SUFFIXES and not (
+            keep_pdf and artifact.suffix == ".pdf"
+        ):
             artifact.unlink()
+
+
+def _build_pdf(project: Path, out_dir: Path, stem: str, method_file: Optional[Path]) -> None:
+    """Compile the flattened output once, so that its PDF stays in the deliverable.
+
+    The run without verification compiles nothing on its own; ``--keep-pdf``
+    then means one compile of the output with the resolved compile method —
+    no comparison against the project's own build.
+    """
+    steps, method = resolve_compile_method(project, method_file)
+    print(f"Building {stem}.pdf from the flattened copy (compile method: {method}) ...")
+    compile_pdf(out_dir, stem, steps)
+    _drop_build_artifacts(out_dir, stem, keep_pdf=True)
+    print(f"Kept {stem}.pdf in the output directory (--keep-pdf).")
 
 
 def _uses_bibtex(stage: Path, main_name: str, stem: str) -> bool:
@@ -424,7 +457,9 @@ def prepare_submission(project_dir: str, options: SubmitOptions = DEFAULT_OPTION
         _finish_copy(clean_out, main_name, options)
         _place_output(clean_out, output, project, main_name)
         if options.verify:
-            _verify(project, stage, output, stem, method_file)
+            _verify(project, stage, output, stem, method_file, keep_pdf=options.keep_pdf)
+        elif options.keep_pdf:
+            _build_pdf(project, output, stem, method_file)
 
     print(f"Submission-ready copy: {output}")
     for path in sorted(p.relative_to(output).as_posix() for p in output.rglob("*")):
@@ -485,6 +520,12 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> None:
         action="store_true",
         help="skip the compile-and-compare check of the flattened output",
     )
+    parser.add_argument(
+        "--keep-pdf",
+        action="store_true",
+        help="keep <stem>.pdf, compiled from the flattened output, in the output directory "
+        "(under --no-verify the output is compiled once, without the comparison)",
+    )
     parser.set_defaults(func=run)
 
 
@@ -502,5 +543,6 @@ def run(args: argparse.Namespace) -> None:
             hold=args.hold,
             ignore=args.ignore,
             verify=not args.no_verify,
+            keep_pdf=args.keep_pdf,
         ),
     )
