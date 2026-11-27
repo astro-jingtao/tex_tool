@@ -7,7 +7,7 @@ import subprocess as real_subprocess
 import pytest
 
 from tex_tool.cli import main
-from tex_tool.submit.prepare import find_main_tex, prepare_submission
+from tex_tool.submit.prepare import SubmitOptions, find_main_tex, prepare_submission
 
 MAIN_TEX = (
     "\\documentclass[linenumbers]{aastex701}\n"
@@ -93,7 +93,7 @@ class TestPrepare:
         }
         out = tmp_path / "paper_submit"
 
-        prepare_submission(str(project), output_dir=str(out), verify=False)
+        prepare_submission(str(project), SubmitOptions(output_dir=str(out), verify=False))
 
         assert sorted(p.relative_to(out).as_posix() for p in out.rglob("*")) == [
             "figs",
@@ -122,7 +122,9 @@ class TestPrepare:
         project = make_project(tmp_path, lineno=False)
         out = tmp_path / "o"
 
-        prepare_submission(str(project), output_dir=str(out), flatten_figs=True, verify=False)
+        prepare_submission(
+            str(project), SubmitOptions(output_dir=str(out), flatten_figures=True, verify=False)
+        )
 
         assert (out / "fig1.pdf").read_bytes() == b"%PDF-fake-original"
         assert not (out / "figs").exists()
@@ -135,13 +137,17 @@ class TestPrepare:
         project = make_project(tmp_path, lineno=True)
 
         with pytest.raises(ValueError, match="must not carry line numbers"):
-            prepare_submission(str(project), output_dir=str(tmp_path / "o"), verify=False)
+            prepare_submission(
+                str(project), SubmitOptions(output_dir=str(tmp_path / "o"), verify=False)
+            )
 
     def test_strip_unused_macros(self, tmp_path: Path, fake_externals: FakeExternals) -> None:
         project = make_project(tmp_path, lineno=False)
         out = tmp_path / "paper_submit"
 
-        prepare_submission(str(project), output_dir=str(out), strip_unused=True, verify=False)
+        prepare_submission(
+            str(project), SubmitOptions(output_dir=str(out), strip_unused_macros=True, verify=False)
+        )
 
         flat = (out / "main.tex").read_text(encoding="utf-8")
         assert "\\newcommand{\\unused}{X}" not in flat
@@ -157,7 +163,9 @@ class TestPrepare:
         (project / "figs" / "unrelated.pdf").write_bytes(b"%PDF-unrel")
         out = tmp_path / "o"
 
-        prepare_submission(str(project), output_dir=str(out), flatten_figs=True, verify=False)
+        prepare_submission(
+            str(project), SubmitOptions(output_dir=str(out), flatten_figures=True, verify=False)
+        )
 
         # only figures/fig1.pdf is referenced (explicit path in main.tex)
         assert (out / "fig1.pdf").read_bytes() == b"%PDF-fake-original"
@@ -182,7 +190,9 @@ class TestPrepare:
         )
         out = tmp_path / "o"
 
-        prepare_submission(str(project), output_dir=str(out), flatten_figs=True, verify=False)
+        prepare_submission(
+            str(project), SubmitOptions(output_dir=str(out), flatten_figures=True, verify=False)
+        )
 
         assert (out / "fig1.pdf").read_bytes() == b"%PDF-fake-original"
 
@@ -196,7 +206,7 @@ class TestPrepare:
         (project / "orcid-ID.png").write_bytes(b"PNG")
         out = tmp_path / "o"
 
-        prepare_submission(str(project), output_dir=str(out), verify=False)
+        prepare_submission(str(project), SubmitOptions(output_dir=str(out), verify=False))
 
         assert (out / "orcid-ID.png").read_bytes() == b"PNG"
 
@@ -205,14 +215,17 @@ class TestPrepare:
 
         with pytest.raises(ValueError, match="requires line numbers"):
             prepare_submission(
-                str(project), output_dir=str(tmp_path / "o"), target="aas", verify=False
+                str(project),
+                SubmitOptions(output_dir=str(tmp_path / "o"), target="aas", verify=False),
             )
 
     def test_aas_keeps_line_numbers(self, tmp_path: Path, fake_externals: FakeExternals) -> None:
         project = make_project(tmp_path, lineno=True)
         out = tmp_path / "o"
 
-        prepare_submission(str(project), output_dir=str(out), target="aas", verify=False)
+        prepare_submission(
+            str(project), SubmitOptions(output_dir=str(out), target="aas", verify=False)
+        )
 
         flat = (out / "main.tex").read_text(encoding="utf-8")
         assert "[linenumbers]" in flat
@@ -222,7 +235,9 @@ class TestPrepare:
         (project / "main.bbl").unlink()
 
         with pytest.raises(ValueError, match="\\.bbl"):
-            prepare_submission(str(project), output_dir=str(tmp_path / "o"), verify=False)
+            prepare_submission(
+                str(project), SubmitOptions(output_dir=str(tmp_path / "o"), verify=False)
+            )
 
     def test_no_bibliography_needs_no_bbl(
         self, tmp_path: Path, fake_externals: FakeExternals
@@ -241,7 +256,9 @@ class TestPrepare:
             encoding="utf-8",
         )
 
-        prepare_submission(str(project), output_dir=str(tmp_path / "o"), verify=False)
+        prepare_submission(
+            str(project), SubmitOptions(output_dir=str(tmp_path / "o"), verify=False)
+        )
 
         assert (tmp_path / "o" / "main.tex").is_file()
 
@@ -250,7 +267,7 @@ class TestPrepare:
     ) -> None:
         project = make_project(tmp_path, lineno=False)
 
-        prepare_submission(str(project), verify=False)
+        prepare_submission(str(project), SubmitOptions(verify=False))
 
         runs = list((project / "submit").iterdir())
         assert len(runs) == 1
@@ -261,11 +278,13 @@ class TestPrepare:
         self, tmp_path: Path, fake_externals: FakeExternals
     ) -> None:
         project = make_project(tmp_path, lineno=False)
-        prepare_submission(str(project), verify=False)
+        prepare_submission(str(project), SubmitOptions(verify=False))
         old_run = next((project / "submit").iterdir())
         old_run.rename(project / "submit" / "20200101-000000")  # distinct timestamp
 
-        prepare_submission(str(project), verify=False)  # must not see the old main.tex
+        prepare_submission(
+            str(project), SubmitOptions(verify=False)
+        )  # must not see the old main.tex
 
         assert len(list((project / "submit").iterdir())) == 2
         assert (project / "submit" / "20200101-000000" / "main.tex").is_file()
@@ -276,14 +295,16 @@ class TestPrepare:
         project = make_project(tmp_path)
 
         with pytest.raises(ValueError, match="must not be the project"):
-            prepare_submission(str(project), output_dir=str(project), verify=False)
+            prepare_submission(str(project), SubmitOptions(output_dir=str(project), verify=False))
 
     def test_multiple_roots_need_main(self, tmp_path: Path, fake_externals: FakeExternals) -> None:
         project = make_project(tmp_path)
         (project / "other_root.tex").write_text("\\documentclass{article}\n", encoding="utf-8")
 
         with pytest.raises(ValueError, match="multiple root"):
-            prepare_submission(str(project), output_dir=str(tmp_path / "o"), verify=False)
+            prepare_submission(
+                str(project), SubmitOptions(output_dir=str(tmp_path / "o"), verify=False)
+            )
 
     def test_verify_pass_cleans_artifacts(
         self,
@@ -299,7 +320,7 @@ class TestPrepare:
         )
         monkeypatch.setattr("tex_tool.submit.prepare.pdf_text", lambda _pdf: "same words")
 
-        prepare_submission(str(project), output_dir=str(out))
+        prepare_submission(str(project), SubmitOptions(output_dir=str(out)))
 
         assert not (out / "main.pdf").exists()
         assert not (out / "main.aux").exists()
@@ -323,7 +344,7 @@ class TestPrepare:
         )
 
         with pytest.raises(ValueError, match="no main\\.pdf"):
-            prepare_submission(str(project), output_dir=str(out))
+            prepare_submission(str(project), SubmitOptions(output_dir=str(out)))
 
         assert not compiled  # the refusal comes before any compile
 
@@ -333,7 +354,9 @@ class TestPrepare:
         project = make_project(tmp_path, lineno=False)
         (project / "main.pdf").unlink()
 
-        prepare_submission(str(project), output_dir=str(tmp_path / "o"), verify=False)
+        prepare_submission(
+            str(project), SubmitOptions(output_dir=str(tmp_path / "o"), verify=False)
+        )
 
         assert (tmp_path / "o" / "main.tex").is_file()
 
@@ -361,7 +384,9 @@ class TestPrepare:
         )
         monkeypatch.setattr("tex_tool.submit.prepare.pdf_text", lambda _pdf: "same words")
 
-        prepare_submission(str(project), output_dir=str(tmp_path / "o"), compile_method=str(method))
+        prepare_submission(
+            str(project), SubmitOptions(output_dir=str(tmp_path / "o"), compile_method=str(method))
+        )
 
         assert len(seen_steps) == 2  # staged copy + flattened output
         assert seen_steps[0][0].command == "xelatex"
@@ -374,7 +399,8 @@ class TestPrepare:
 
         with pytest.raises(ValueError, match="compile-method file not found"):
             prepare_submission(
-                str(project), output_dir=str(tmp_path / "o"), compile_method="absent.txt"
+                str(project),
+                SubmitOptions(output_dir=str(tmp_path / "o"), compile_method="absent.txt"),
             )
 
     def test_verify_method_fail_raises(
@@ -391,7 +417,7 @@ class TestPrepare:
         )
 
         with pytest.raises(RuntimeError, match=r"Verify \(compile method\): FAIL"):
-            prepare_submission(str(project), output_dir=str(out))
+            prepare_submission(str(project), SubmitOptions(output_dir=str(out)))
 
     def test_verify_processing_fail_raises(
         self,
@@ -409,7 +435,7 @@ class TestPrepare:
         monkeypatch.setattr("tex_tool.submit.prepare.compile_and_extract", fake_extract)
 
         with pytest.raises(RuntimeError, match=r"Verify \(processing\): FAIL"):
-            prepare_submission(str(project), output_dir=str(out))
+            prepare_submission(str(project), SubmitOptions(output_dir=str(out)))
 
 
 class TestFindMainTex:
@@ -513,7 +539,9 @@ class TestSubmitLive:
             )
 
         out = tmp_path / "live_submit"
-        prepare_submission(str(project), output_dir=str(out), strip_unused=True)
+        prepare_submission(
+            str(project), SubmitOptions(output_dir=str(out), strip_unused_macros=True)
+        )
 
         flat = (out / "main.tex").read_text(encoding="utf-8")
         assert "lineno" not in flat
@@ -525,14 +553,18 @@ class TestSubmitLive:
 class TestSubmitLiveAastex701:
     """End-to-end on the AASTeX v7 sample with the tracked aastex701 class."""
 
-    @pytest.mark.skipif(not _live_tools_present(), reason="TeX toolchain not installed; live test skipped")
+    @pytest.mark.skipif(
+        not _live_tools_present(), reason="TeX toolchain not installed; live test skipped"
+    )
     def test_full_pipeline_on_sample7(self, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
         project = tmp_path / "v7paper"
         project.mkdir()
         fixture = Path(__file__).parent / "example"
         # byte-safe round trip: sample7 uses the aastex7 (v7.0) class name
-        text = (fixture / "sample7.tex").read_text(encoding="latin-1").replace(
-            "{aastex7}", "{aastex701}"
+        text = (
+            (fixture / "sample7.tex")
+            .read_text(encoding="latin-1")
+            .replace("{aastex7}", "{aastex701}")
         )
         (project / "sample7.tex").write_text(text, encoding="latin-1")
         # the class file ships inside the project, like real AASTeX papers do;

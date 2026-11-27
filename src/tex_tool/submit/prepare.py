@@ -27,6 +27,7 @@ The original project is never modified — every step runs on a temp copy:
 """
 
 import argparse
+from dataclasses import dataclass
 from pathlib import Path
 import re
 import shutil
@@ -350,29 +351,37 @@ def _stage_copy(project: Path, stage: Path, excluded: set[Path]) -> None:
     shutil.copytree(project, stage, ignore=ignore)
 
 
-def prepare_submission(
-    project_dir: str,
-    *,
-    output_dir: Optional[str] = None,
-    main_tex: Optional[str] = None,
-    target: str = DEFAULT_TARGET,
-    flatten_figs: bool = False,
-    strip_unused: bool = False,
-    compile_method: Optional[str] = None,
-    verify: bool = True,
-) -> None:
+@dataclass(frozen=True)
+class SubmitOptions:
+    """Everything ``submit`` does beyond locating the project."""
+
+    output_dir: Optional[str] = None
+    main_tex: Optional[str] = None
+    target: str = DEFAULT_TARGET
+    flatten_figures: bool = False
+    strip_unused_macros: bool = False
+    compile_method: Optional[str] = None
+    verify: bool = True
+
+
+DEFAULT_OPTIONS = SubmitOptions()
+
+
+def prepare_submission(project_dir: str, options: SubmitOptions = DEFAULT_OPTIONS) -> None:
     """Build the submission-ready copy of *project_dir*; see the module docstring."""
     project = Path(project_dir).resolve()
     if not project.is_dir():
         raise ValueError(f"project directory not found: {project_dir}")
     timestamp = time.strftime("%Y%m%d-%H%M%S")
     output = (
-        Path(output_dir).resolve() if output_dir else project / DEFAULT_SUBMIT_DIRNAME / timestamp
+        Path(options.output_dir).resolve()
+        if options.output_dir
+        else project / DEFAULT_SUBMIT_DIRNAME / timestamp
     )
     if output == project:
         raise ValueError("output directory must not be the project directory itself")
     excluded = _excluded_dirs(project, output)
-    main_name = Path(main_tex or find_main_tex(project, excluded)).name
+    main_name = Path(options.main_tex or find_main_tex(project, excluded)).name
     stem = Path(main_name).stem
 
     with tempfile.TemporaryDirectory(prefix="tex_tool-submit-") as tmpdir:
@@ -391,7 +400,13 @@ def prepare_submission(
         print(f"Running arxiv_latex_cleaner on a copy of {project} ...")
         clean_out = _run_cleaner(stage)
         _restore_root_images(stage, clean_out)
-        _process_copy(clean_out, main_name, target, flatten_figs, strip_unused)
+        _process_copy(
+            clean_out,
+            main_name,
+            options.target,
+            options.flatten_figures,
+            options.strip_unused_macros,
+        )
 
         if output.exists():
             shutil.rmtree(output)
@@ -400,8 +415,14 @@ def prepare_submission(
         if project in output.parents:
             (output / ".gitignore").write_text("*\n", encoding="utf-8")
         _final_checks(output, main_name)
-        if verify:
-            _verify(project, stage, output, stem, Path(compile_method) if compile_method else None)
+        if options.verify:
+            _verify(
+                project,
+                stage,
+                output,
+                stem,
+                Path(options.compile_method) if options.compile_method else None,
+            )
 
     print(f"Submission-ready copy: {output}")
     for path in sorted(p.relative_to(output).as_posix() for p in output.rglob("*")):
@@ -456,11 +477,13 @@ def run(args: argparse.Namespace) -> None:
     """Handle ``submit``: build the submission-ready copy."""
     prepare_submission(
         args.project_dir,
-        output_dir=args.output,
-        main_tex=args.main,
-        target=args.target,
-        flatten_figs=args.flatten_figures,
-        strip_unused=args.strip_unused_macros,
-        compile_method=args.compile_method,
-        verify=not args.no_verify,
+        SubmitOptions(
+            output_dir=args.output,
+            main_tex=args.main,
+            target=args.target,
+            flatten_figures=args.flatten_figures,
+            strip_unused_macros=args.strip_unused_macros,
+            compile_method=args.compile_method,
+            verify=not args.no_verify,
+        ),
     )
