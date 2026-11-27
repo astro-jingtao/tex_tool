@@ -1,10 +1,69 @@
-"""Tests for the figure flattening step."""
+"""Tests for figure references: resolution and flattening."""
 
 from pathlib import Path
 
 import pytest
 
-from tex_tool.submit.figs import flatten_figures
+from tex_tool.submit.figs import FigureReferences, flatten_figures
+
+
+class TestFigureReferences:
+    def test_explicit_and_extensionless_arguments(self) -> None:
+        references = FigureReferences(
+            "\\includegraphics[width=1in]{figs/fig1.pdf}\n\\includegraphics{./plots/fig2}\n"
+        )
+
+        assert references.resolving_argument("figs/fig1.pdf") == "figs/fig1.pdf"
+        assert references.resolving_argument("plots/fig2.pdf") == "plots/fig2"
+        assert references.resolving_argument("plots/fig2.png") == "plots/fig2"
+        assert references.resolving_argument("figs/fig1.png") is None  # extension differs
+
+    def test_bare_argument_resolves_through_graphicspath_only(self) -> None:
+        references = FigureReferences("\\graphicspath{{./}{figures/}}\n\\includegraphics{fig1}\n")
+
+        assert references.resolving_argument("figures/fig1.pdf") == "fig1"
+        assert references.resolving_argument("fig1.pdf") == "fig1"
+        assert references.resolving_argument("online_figures/fig1.pdf") is None
+
+    def test_directory_argument_resolves_through_graphicspath(self) -> None:
+        # every graphicspath directory is tried in front of any argument, and
+        # the working directory always counts among them
+        references = FigureReferences("\\graphicspath{{figures/}}\n\\includegraphics{sub/fig1}\n")
+
+        assert references.resolving_argument("figures/sub/fig1.pdf") == "sub/fig1"
+        assert references.resolving_argument("sub/fig1.pdf") == "sub/fig1"
+        assert references.resolving_argument("other/sub/fig1.pdf") is None
+
+    def test_star_form_is_a_figure_command(self) -> None:
+        references = FigureReferences("\\includegraphics*[viewport=0 0 10 10]{figs/fig1.pdf}\n")
+
+        assert references.resolving_argument("figs/fig1.pdf") == "figs/fig1.pdf"
+
+    def test_aastex_macros_are_figure_commands(self) -> None:
+        references = FigureReferences(
+            "\\plottwo{figs/a.pdf}{figs/b.pdf}\n\\rotatefig{90}{figs/c.pdf}{1in}{cap}\n"
+            "\\fig{figs/d.pdf}{1in}{a caption naming figs/e.pdf}\n"
+        )
+
+        assert [
+            rel
+            for rel in ("figs/a.pdf", "figs/b.pdf", "figs/c.pdf", "figs/d.pdf")
+            if references.resolving_argument(rel) is not None
+        ] == [
+            "figs/a.pdf",
+            "figs/b.pdf",
+            "figs/c.pdf",
+            "figs/d.pdf",
+        ]
+        assert references.resolving_argument("figs/e.pdf") is None  # a caption is no argument
+
+    def test_matching_ignores_case(self) -> None:
+        references = FigureReferences("\\includegraphics{Figs/Fig1.PDF}\n")
+
+        assert references.resolving_argument("figs/fig1.pdf") == "Figs/Fig1.PDF"
+
+    def test_no_figure_command_resolves_nothing(self) -> None:
+        assert FigureReferences("plain text\n").resolving_argument("fig1.pdf") is None
 
 
 def make_tree(tmp_path: Path, main: str) -> Path:
@@ -34,6 +93,15 @@ class TestFlattenFigures:
         flatten_figures(tree, "main.tex")
 
         assert "\\includegraphics{fig1}" in (tree / "main.tex").read_text(encoding="utf-8")
+
+    def test_rewrites_star_form_reference(self, tmp_path: Path) -> None:
+        tree = make_tree(tmp_path, "\\includegraphics*[viewport=0 0 10 10]{figs/fig1.pdf}\n")
+
+        flatten_figures(tree, "main.tex")
+
+        assert "\\includegraphics*[viewport=0 0 10 10]{fig1.pdf}" in (tree / "main.tex").read_text(
+            encoding="utf-8"
+        )
 
     def test_bare_reference_via_graphicspath(self, tmp_path: Path) -> None:
         tree = make_tree(tmp_path, "\\graphicspath{{figs/}{other/}}\n\\includegraphics{fig1}\n")

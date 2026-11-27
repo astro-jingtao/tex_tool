@@ -5,7 +5,8 @@
 ```text
 tex-tool submit PROJECT_DIR [-o OUT] [--main FILE] [--target arxiv|aas]
                             [--flatten-figures] [--strip-unused-macros]
-                            [--compile-method FILE] [--no-verify]
+                            [--compile-method FILE] [--hold FILE] [--ignore FILE]
+                            [--no-verify]
 ```
 
 ## Output placement
@@ -13,17 +14,28 @@ tex-tool submit PROJECT_DIR [-o OUT] [--main FILE] [--target arxiv|aas]
 - Default: `<project>/submit/<YYYYMMDD-HHMMSS>` — inside the project, one directory per run.
 - The output directory receives its own `.gitignore` containing `*`, so submission copies never show up in `git status`.
 - `-o/--output` selects any other directory (inside or outside the project); the only forbidden value is the project directory itself.
-- The default `submit/` root and the output path itself are invisible to root-file detection and are never copied into the staging area, so reruns never trip over their own previous outputs.
+- The default `submit/` root and the output path itself are invisible to root-file detection and are never copied into the staging area, so reruns never trip over their own previous outputs. The configuration directory `.tex-tool/` and `.git/` are never copied either: tool state is not document content.
+
+## Configuration directory
+
+`.tex-tool/` inside the project carries the command's configuration in files of fixed names, so a project keeps its settings without command-line flags. A flag that names a file replaces the directory's file of that kind for the run; the two are not merged.
+
+| File | Replaced by | Content |
+| --- | --- | --- |
+| `hold.txt` | `--hold FILE` | Patterns of project files that ship unconditionally |
+| `ignore.txt` | `--ignore FILE` | Patterns of project files that never ship |
+
+The pattern grammar and the retention rule are described in [File retention](submit-retention.md).
 
 ## Pipeline
 
 Each step runs on a temp copy; the original tree is read-only to the pipeline.
 
 1. **Root detection.** The root `.tex` is the file at the project root that contains `\documentclass` and is referenced by no other `.tex` (via `\input`/`\include`). Paths under the excluded output directories are invisible. No root → error; several roots → all are named and `--main` is required.
-2. **Staging.** The project is copied to a temp directory, skipping the excluded output directories. When the main file uses `\bibliography{...}`, a `<stem>.bbl` must already exist next to it (compile the project first — the submission ships the `.bbl`, not the `.bib`); documents without `\bibliography` (inline or no bibliography) need no `.bbl`. Stale build artifacts of the main file are removed from the copy so every later compile starts fresh.
-3. **`arxiv_latex_cleaner`** (external CLI): strips comments, drops unreferenced files and the `.bib`, copies images at their original resolution — no downsizing or recompression. Root images the cleaner's scan cannot see are restored afterwards: classes load files conditionally from the working directory (AASTeX picks up `orcid-ID.png` only for ORCID-carrying authors — a missing icon visibly changes the typeset author line).
+2. **Staging.** The project is copied to a temp directory, skipping `.tex-tool/`, `.git/` and the excluded output directories. When the main file uses `\bibliography{...}`, a `<stem>.bbl` must already exist next to it (compile the project first — the submission ships the `.bbl`, not the `.bib`); documents without `\bibliography` (inline or no bibliography) need no `.bbl`. Stale build artifacts of the main file are removed from the copy so every later compile starts fresh.
+3. **`arxiv_latex_cleaner`** (external CLI): strips comments from the `.tex` files and writes its own output tree. Which files of that tree ship is not the cleaner's decision — step 5 makes it.
 4. **`latexpand`** (TeX Live): inlines `\input`/`\include` into the single main `.tex`; leftover `.tex` files and emptied directories are removed.
-5. **Unreferenced-image pruning.** With the single flattened file now the whole document, every subdirectory image that no figure command resolves to is dropped — cargo from stale trees (old submission copies, figure staging directories). Resolution mirrors graphicx: an argument carrying a directory matches only that path; a bare argument matches by name/stem inside a `\graphicspath` directory only. Root-level files are never pruned (classes load files conditionally from the working directory — AASTeX picks up `orcid-ID.png` that way). An over-pruned image would surface as a verification compile failure, never as silent damage.
+5. **File retention.** The deliverable keeps `(auto-discovered ∪ hold) − ignore`. Auto-discovered content is what the flattened file names: the main file itself; the image files its figure commands resolve to under graphicx semantics; the `.cls` file `\documentclass` names, when the project root holds it; the `<stem>.bbl` beside the main file, when it exists. The hold list adds project files unconditionally, the ignore list removes them unconditionally — except the main file and the `.bbl` a `\bibliography` document needs, which the ignore list cannot remove. Everything else stays behind, and the run lists what stayed behind. Figures keep their original bytes: nothing is downscaled or recompressed. Full reference: [File retention](submit-retention.md).
 6. **Figure flattening** (`--flatten-figures`): every image file (`.pdf`, `.png`, `.jpg`, `.jpeg`, `.eps`) in a subdirectory moves to the output root. References are rewritten **only when they name a moved file** — `\includegraphics` and the AASTeX figure macros (`\plotone`, `\plottwo`, `\plotfiddle`, and the gridline family `\fig`/`\leftfig`/`\rightfig`/`\boxedfig`/`\rotatefig`) with an explicit path become the bare file name, extensionless references stay extensionless, and bare names resolved via `\graphicspath` (e.g. `xx.pdf` while the file lived in `figures/`) stay exactly as they are: after the move they resolve at the root. `\graphicspath` entries lose only the directories the move actually removed; other entries survive. Two different directories may not ship images with the same name or the same stem (graphicx resolves bare names by extension, so a rewrite would silently point both references at one file) — that is an error, not a rename.
 7. **Line-number policy** — checked, never edited. `--target arxiv` (default) refuses a document with line numbers active (the AASTeX `linenumbers` class option — detected for any `aastex*`/`emulateapj` class — a loaded `lineno` package combined with `\linenumbers`, or the bare `\linenumbers` command); remove them in the source and rerun. A loaded-but-inactive `lineno` package ships as-is with a note. `--target aas` refuses a document *without* active line numbers.
 8. **Unused macros.** Definitions from the `\newcommand` family (including starred variants) and `\def` are reported as unused when the control-sequence name occurs nowhere outside its own definition — occurrences inside other macro definitions count as uses. `\csname` anywhere disables stripping (dynamic names cannot be traced). `--strip-unused-macros` removes the reported definitions from the flattened file.
@@ -64,6 +76,9 @@ A `.vscode` configuration that cannot be translated — missing, unparseable, to
 | `--target aas` without active line numbers | refuses, asks for the `linenumbers` option |
 | flattened file with ≠ 1 `\documentclass` | fails the run |
 | `--compile-method` file missing, empty, or with an unsupported placeholder | refuses, naming the file and line |
+| a `--hold` or `--ignore` file that does not exist | refuses, naming the file |
+| an invalid `re:` pattern in a list file | refuses, naming the file and line |
+| an ignore pattern matching the main file or the `.bbl` a `\bibliography` document needs | refuses, naming the pattern and the file; nothing is written |
 | compile-method mismatch (original vs staged copy) | fails with differing tokens + stale-PDF hint |
 | processing mismatch (staged copy vs output) | fails with differing tokens |
 | any compile step nonzero, or no PDF produced | fails with the step's output tail |
@@ -84,4 +99,4 @@ External CLI failures (`arxiv_latex_cleaner`, `latexpand`) abort with the tool's
 
 ## Testing
 
-Tests live in `tests/` mirroring the package layout (`tests/submit/`, `tests/bib/`, ...); the submit modules are covered in `tests/submit/` with the external CLIs faked (`FakeExternals` in `test_prepare.py`, subprocess monkeypatching elsewhere). Two live integration tests run the full pipeline with the real toolchain and self-skip when it is missing: one on a small `article` project with figures and a `.bbl`, one on the AASTeX v7 sample (`tests/submit/example/sample7.tex`, class rewritten to `aastex701`, the class file shipped beside it) through the default in-project output.
+Tests live in `tests/` mirroring the package layout (`tests/submit/`, `tests/bib/`, ...); the submit modules are covered in `tests/submit/` with the external CLIs faked (`FakeExternals` in `test_prepare.py`, subprocess monkeypatching elsewhere). `test_retention.py` covers the retention decision — the pattern lists, the plan, its application — and `test_config.py` the configuration directory lookup. Two live integration tests run the full pipeline with the real toolchain and self-skip when it is missing: one on a small `article` project with figures, a `.bbl` and a hold list in `.tex-tool/`, one on the AASTeX v7 sample skeleton (`tests/submit/example/sample7.tex`: front matter and abstract, no bibliography; class rewritten to `aastex701`, the class file shipped beside it) through the default in-project output.

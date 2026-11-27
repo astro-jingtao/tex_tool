@@ -2,15 +2,17 @@
 
 The original project is never modified — every step runs on a temp copy:
 
-1. ``arxiv_latex_cleaner`` removes comments, drops unreferenced files and
-   the ``.bib`` (arXiv runs no bibtex: for documents using
+1. ``arxiv_latex_cleaner`` strips comments from the ``.tex`` files and
+   writes its output tree. Which files ship is not the cleaner's decision:
+   step 3 makes it. (arXiv runs no bibtex: for documents using
    ``\\bibliography`` the ``.bbl`` ships instead and must already exist
-   next to the main file), and copies images at their original resolution.
+   next to the main file.)
 2. ``latexpand`` flattens ``\\input``/``\\include`` into the single main
    ``.tex``; the leftover ``.tex`` files are deleted.
-3. Subdirectory images no figure command of the flattened file resolves
-   to are pruned (cargo from stale trees — old submission copies, figure
-   staging directories); files at the output root stay.
+3. File retention (``tex_tool.submit.retention``): the deliverable keeps
+   the main file, the images its figure commands resolve to, the ``.cls``
+   it names, its ``.bbl``, and the files of the project's hold list; the
+   ignore list removes. Everything else stays behind.
 4. With ``--flatten-figures``: subdirectory images move to the output root
    and ``\\includegraphics``/``\\graphicspath`` references are rewritten.
 5. Target-specific line numbers: checked, never edited — ``arxiv`` refuses
@@ -27,6 +29,7 @@ The original project is never modified — every step runs on a temp copy:
 """
 
 import argparse
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 import re
@@ -37,8 +40,22 @@ import time
 from typing import Optional
 
 from tex_tool.submit import linenumbers
-from tex_tool.submit.figs import IMAGE_SUFFIXES, flatten_figures, unreferenced_images
+from tex_tool.submit.config import (
+    CONFIG_DIRNAME,
+    HOLD_FILENAME,
+    IGNORE_FILENAME,
+    resolve_config_file,
+)
+from tex_tool.submit.figs import flatten_figures
 from tex_tool.submit.macros import scan_unused, strip_unused
+from tex_tool.submit.retention import (
+    Pattern,
+    apply_retention,
+    describe,
+    inventory,
+    load_patterns,
+    plan_retention,
+)
 from tex_tool.submit.verify import (
     BUILD_ARTIFACT_SUFFIXES,
     compile_and_extract,
@@ -52,7 +69,26 @@ COMMAND_HELP = "Prepare a flattened, submission-ready copy of a LaTeX project"
 
 DEFAULT_TARGET = "arxiv"
 DEFAULT_SUBMIT_DIRNAME = "submit"
+GIT_DIRNAME = ".git"
 ARXIV_SOURCE_LIMIT = 50 * 1024 * 1024  # bytes; arXiv hard limit on source size
+
+
+@dataclass(frozen=True)
+class SubmitOptions:
+    """Everything ``submit`` does beyond locating the project."""
+
+    output_dir: Optional[str] = None
+    main_tex: Optional[str] = None
+    target: str = DEFAULT_TARGET
+    flatten_figures: bool = False
+    strip_unused_macros: bool = False
+    compile_method: Optional[str] = None
+    hold: Optional[str] = None
+    ignore: Optional[str] = None
+    verify: bool = True
+
+
+DEFAULT_OPTIONS = SubmitOptions()
 
 
 def _read_tex(path: Path) -> tuple[str, str]:
@@ -127,61 +163,6 @@ def _flatten(clean_out: Path, main_name: str) -> None:
     for tex in clean_out.rglob("*.tex"):
         if tex.name != main_name:
             tex.unlink()
-    for directory in sorted(
-        (p for p in clean_out.rglob("*") if p.is_dir()),
-        key=lambda p: len(p.parts),
-        reverse=True,
-    ):
-        if not any(directory.iterdir()):
-            directory.rmdir()
-
-
-def _restore_root_images(stage: Path, clean_out: Path) -> None:
-    """Re-copy root images the cleaner dropped; classes load them conditionally.
-
-    ``arxiv_latex_cleaner`` drops images its reference scan cannot see;
-    AASTeX loads ``orcid-ID.png`` (and ``CoFirstAuthor.png``) from the
-    working directory only when an author carries the matching key — the
-    exact blind spot, and the missing icon visibly changes the typeset
-    author line. Root images of the original project therefore always
-    ship, mirroring the pruning exemption for the output root.
-    """
-    for path in sorted(stage.iterdir()):
-        if (
-            path.is_file()
-            and path.suffix.lower() in IMAGE_SUFFIXES
-            and not (clean_out / path.name).exists()
-        ):
-            shutil.copy2(path, clean_out / path.name)
-            print(f"Restored {path.name} (root image; classes may load it conditionally).")
-
-
-def _prune_unreferenced(clean_out: Path, main_name: str) -> None:
-    """Drop subdirectory images the flattened main file never references.
-
-    Runs right after latexpand, when the single flattened file is the
-    whole document: a subdirectory image no figure command resolves to is
-    cargo from stale trees (old submission copies, figure staging
-    directories) and must not ship — and would collide when
-    ``--flatten-figures`` moves it to the root. Root files are exempt
-    (``unreferenced_images`` never lists them).
-    """
-    _, encoding = _read_tex(clean_out / main_name)
-    dropped = []
-    for image in unreferenced_images(clean_out, main_name, encoding):
-        dropped.append(image.relative_to(clean_out).as_posix())
-        image.unlink()
-    if not dropped:
-        return
-    counts: dict[str, int] = {}
-    for rel in dropped:
-        top = rel.split("/", 1)[0]
-        counts[top] = counts.get(top, 0) + 1
-    for top, count in sorted(counts.items()):
-        print(
-            f"Pruned {count} unreferenced image(s) under {top}/ "
-            f"(no figure command of the flattened {main_name} resolves to them)."
-        )
     for directory in sorted(
         (p for p in clean_out.rglob("*") if p.is_dir()),
         key=lambda p: len(p.parts),
@@ -291,9 +272,7 @@ def _verify(
     original_label = f"existing {stem}.pdf"
     stage_text = compile_and_extract(stage, stem, steps)
     output_text = compile_and_extract(out_dir, stem, steps)
-    for artifact in out_dir.glob(f"{stem}.*"):
-        if artifact.suffix in BUILD_ARTIFACT_SUFFIXES:
-            artifact.unlink()
+    _drop_build_artifacts(out_dir, stem)
 
     method_diff = diff_texts(original_text, stage_text)
     if method_diff is None:
@@ -314,28 +293,19 @@ def _verify(
         )
 
 
-def _process_copy(
-    clean_out: Path, main_name: str, target: str, flatten_figs: bool, strip_unused: bool
-) -> None:
-    """Run the in-copy processing steps on the cleaner output tree."""
-    print(f"Flattening with latexpand ({main_name}) ...")
-    _flatten(clean_out, main_name)
-    _prune_unreferenced(clean_out, main_name)
-    if flatten_figs:
-        for line in flatten_figures(clean_out, main_name):
-            print(f"Figures: {line}")
-    _check_line_targets(clean_out / main_name, target)
-    _report_macros(clean_out / main_name, strip_unused)
-
-
 def _excluded_dirs(project: Path, output: Path) -> set[Path]:
     """Project paths the staging copy and root detection must never see.
 
-    The default ``submit/`` output root (it may hold older timestamped
-    outputs) and, when the output sits inside the project, the output path
-    itself — neither belongs in a new submission copy.
+    Tool state that belongs to no submission: the ``.tex-tool/``
+    configuration directory, version-control metadata, the default
+    ``submit/`` output root (it may hold older timestamped outputs) and,
+    when the output sits inside the project, the output path itself.
     """
-    excluded = {project / DEFAULT_SUBMIT_DIRNAME}
+    excluded = {
+        project / DEFAULT_SUBMIT_DIRNAME,
+        project / CONFIG_DIRNAME,
+        project / GIT_DIRNAME,
+    }
     if project in output.parents:
         excluded.add(output)
     return excluded
@@ -351,20 +321,73 @@ def _stage_copy(project: Path, stage: Path, excluded: set[Path]) -> None:
     shutil.copytree(project, stage, ignore=ignore)
 
 
-@dataclass(frozen=True)
-class SubmitOptions:
-    """Everything ``submit`` does beyond locating the project."""
-
-    output_dir: Optional[str] = None
-    main_tex: Optional[str] = None
-    target: str = DEFAULT_TARGET
-    flatten_figures: bool = False
-    strip_unused_macros: bool = False
-    compile_method: Optional[str] = None
-    verify: bool = True
+def _drop_build_artifacts(directory: Path, stem: str) -> None:
+    """Delete the ``<stem>.*`` build artifacts (aux, log, pdf, ...) under *directory*."""
+    for artifact in directory.glob(f"{stem}.*"):
+        if artifact.suffix in BUILD_ARTIFACT_SUFFIXES:
+            artifact.unlink()
 
 
-DEFAULT_OPTIONS = SubmitOptions()
+def _uses_bibtex(stage: Path, main_name: str, stem: str) -> bool:
+    """Whether the main file uses ``\\bibliography`` — then its ``.bbl`` must exist."""
+    uses_bibtex = bool(re.search(r"\\bibliography\s*\{", _read_tex(stage / main_name)[0]))
+    if uses_bibtex and not (stage / f"{stem}.bbl").exists():
+        raise ValueError(
+            f"no {stem}.bbl next to {main_name}: compile the project first — "
+            "the submission ships the .bbl, not the .bib"
+        )
+    return uses_bibtex
+
+
+def _clean_and_flatten(stage: Path, main_name: str) -> Path:
+    """Run the cleaner on *stage* and latexpand its output; return the cleaned tree."""
+    clean_out = _run_cleaner(stage)
+    print(f"Flattening with latexpand ({main_name}) ...")
+    _flatten(clean_out, main_name)
+    return clean_out
+
+
+def _select_files(
+    stage: Path,
+    clean_out: Path,
+    main_name: str,
+    uses_bibtex: bool,
+    *,
+    hold: Sequence[Pattern],
+    ignore: Sequence[Pattern],
+) -> None:
+    """Reduce the cleaned tree to the shipping files; report what stayed behind."""
+    plan = plan_retention(
+        inventory(stage),
+        main_name,
+        _read_tex(clean_out / main_name)[0],
+        uses_bibtex,
+        hold=hold,
+        ignore=ignore,
+    )
+    apply_retention(stage, clean_out, plan)
+    for line in describe(plan):
+        print(line)
+
+
+def _finish_copy(clean_out: Path, main_name: str, options: SubmitOptions) -> None:
+    """Run the in-copy steps after file selection: figures, line numbers, macros."""
+    if options.flatten_figures:
+        for line in flatten_figures(clean_out, main_name):
+            print(f"Figures: {line}")
+    _check_line_targets(clean_out / main_name, options.target)
+    _report_macros(clean_out / main_name, options.strip_unused_macros)
+
+
+def _place_output(clean_out: Path, output: Path, project: Path, main_name: str) -> None:
+    """Move the finished tree to *output*, replacing what sits there, and check it."""
+    if output.exists():
+        shutil.rmtree(output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(clean_out), str(output))
+    if project in output.parents:
+        (output / ".gitignore").write_text("*\n", encoding="utf-8")
+    _final_checks(output, main_name)
 
 
 def prepare_submission(project_dir: str, options: SubmitOptions = DEFAULT_OPTIONS) -> None:
@@ -383,38 +406,19 @@ def prepare_submission(project_dir: str, options: SubmitOptions = DEFAULT_OPTION
     excluded = _excluded_dirs(project, output)
     main_name = Path(options.main_tex or find_main_tex(project, excluded)).name
     stem = Path(main_name).stem
+    hold = load_patterns(resolve_config_file(project, options.hold, HOLD_FILENAME))
+    ignore = load_patterns(resolve_config_file(project, options.ignore, IGNORE_FILENAME))
 
     with tempfile.TemporaryDirectory(prefix="tex_tool-submit-") as tmpdir:
         stage = Path(tmpdir) / "project"
         _stage_copy(project, stage, excluded)
-        uses_bibtex = re.search(r"\\bibliography\s*\{", _read_tex(stage / main_name)[0])
-        if uses_bibtex and not (stage / f"{stem}.bbl").exists():
-            raise ValueError(
-                f"no {stem}.bbl next to {main_name}: compile the project first — "
-                "the submission ships the .bbl, not the .bib"
-            )
-        for artifact in stage.glob(f"{stem}.*"):
-            if artifact.suffix in BUILD_ARTIFACT_SUFFIXES:
-                artifact.unlink()
-
+        uses_bibtex = _uses_bibtex(stage, main_name, stem)
+        _drop_build_artifacts(stage, stem)
         print(f"Running arxiv_latex_cleaner on a copy of {project} ...")
-        clean_out = _run_cleaner(stage)
-        _restore_root_images(stage, clean_out)
-        _process_copy(
-            clean_out,
-            main_name,
-            options.target,
-            options.flatten_figures,
-            options.strip_unused_macros,
-        )
-
-        if output.exists():
-            shutil.rmtree(output)
-        output.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(clean_out), str(output))
-        if project in output.parents:
-            (output / ".gitignore").write_text("*\n", encoding="utf-8")
-        _final_checks(output, main_name)
+        clean_out = _clean_and_flatten(stage, main_name)
+        _select_files(stage, clean_out, main_name, uses_bibtex, hold=hold, ignore=ignore)
+        _finish_copy(clean_out, main_name, options)
+        _place_output(clean_out, output, project, main_name)
         if options.verify:
             _verify(
                 project,
@@ -466,6 +470,18 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> None:
         "placeholders %%DOC%% %%DOCFILE%% %%DIR%% %%OUTDIR%% supported)",
     )
     parser.add_argument(
+        "--hold",
+        metavar="FILE",
+        help="hold list, one pattern per line: project files that ship unconditionally "
+        "(default: .tex-tool/hold.txt when present)",
+    )
+    parser.add_argument(
+        "--ignore",
+        metavar="FILE",
+        help="ignore list, one pattern per line: project files that never ship "
+        "(default: .tex-tool/ignore.txt when present)",
+    )
+    parser.add_argument(
         "--no-verify",
         action="store_true",
         help="skip the compile-and-compare check of the flattened output",
@@ -484,6 +500,8 @@ def run(args: argparse.Namespace) -> None:
             flatten_figures=args.flatten_figures,
             strip_unused_macros=args.strip_unused_macros,
             compile_method=args.compile_method,
+            hold=args.hold,
+            ignore=args.ignore,
             verify=not args.no_verify,
         ),
     )

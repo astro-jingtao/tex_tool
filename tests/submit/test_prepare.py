@@ -7,21 +7,26 @@ import subprocess as real_subprocess
 import pytest
 
 from tex_tool.cli import main
+from tex_tool.submit.figs import IMAGE_SUFFIXES
 from tex_tool.submit.prepare import SubmitOptions, find_main_tex, prepare_submission
+from tex_tool.submit.verify import BUILD_ARTIFACT_SUFFIXES
 
-MAIN_TEX = (
-    "\\documentclass[linenumbers]{aastex701}\n"
-    "% TODO secret note\n"
-    "\\newcommand{\\unused}{X}\n"
-    "\\newcommand{\\keepme}{K}\n"
-    "\\usepackage{graphicx}\n"
-    "\\begin{document}\n"
-    "\\input{sec/intro}\n"
-    "\\keepme\n"
-    "\\includegraphics{figs/fig1.pdf}\n"
-    "\\bibliography{refs}\n"
-    "\\end{document}\n"
-)
+MAIN_TEX = r"""\documentclass[linenumbers]{aastex701}
+% TODO secret note
+\newcommand{\unused}{X}
+\newcommand{\keepme}{K}
+\usepackage{graphicx}
+\begin{document}
+\input{sec/intro}
+\keepme
+\includegraphics{figs/fig1.pdf}
+\bibliography{refs}
+\end{document}
+"""
+INLINE_BIBLIOGRAPHY = r"""\begin{thebibliography}{1}
+\bibitem{x} Someone. Something.
+\end{thebibliography}
+"""
 
 
 def make_project(tmp_path: Path, *, lineno: bool = True) -> Path:
@@ -38,16 +43,41 @@ def make_project(tmp_path: Path, *, lineno: bool = True) -> Path:
         encoding="utf-8",
     )
     (project / "main.bbl").write_text(
-        "\\begin{thebibliography}{1}\n\\bibitem{doe2020} Doe.\\end{thebibliography}\n",
+        "\\begin{thebibliography}{1}\n\\bibitem{doe2020} Doe.\n\\end{thebibliography}\n",
         encoding="utf-8",
     )
     (project / "main.pdf").write_bytes(b"stale build artifact")
     (project / "draft_notes.tex").write_text("% scratch, never referenced\n", encoding="utf-8")
+    # the class the document names, a root file the cleaner keeps, and a root
+    # image no figure command references
+    (project / "aastex701.cls").write_text("% fake class\n", encoding="utf-8")
+    (project / "Makefile").write_text("all:\n\tpdflatex main.tex\n", encoding="utf-8")
+    (project / "orcid-ID.png").write_bytes(b"PNG")
     return project
 
 
+def files(tree: Path) -> list[str]:
+    """Relative paths of every file under *tree*, sorted."""
+    return sorted(path.relative_to(tree).as_posix() for path in tree.rglob("*") if path.is_file())
+
+
+def write_list(project: Path, name: str, *patterns: str) -> Path:
+    """A list file inside the project's configuration directory."""
+    config = project / ".tex-tool"
+    config.mkdir(exist_ok=True)
+    path = config / name
+    path.write_text("\n".join(patterns) + "\n", encoding="utf-8")
+    return path
+
+
 class FakeExternals:
-    """Fakes arxiv_latex_cleaner (comment strip, .bib drop) and latexpand."""
+    """Fakes arxiv_latex_cleaner (comment strip) and latexpand.
+
+    The cleaner stand-in copies subdirectory trees wholesale and the root
+    files except build artifacts, ``.bib`` and images — deliberately not
+    what the document needs, so the retention step has both to cut files
+    and to copy missing kept files back in from the staging copy.
+    """
 
     def run(self, cmd: list[str], **kwargs: str) -> real_subprocess.CompletedProcess:
         if cmd[0] == "arxiv_latex_cleaner":
@@ -57,9 +87,11 @@ class FakeExternals:
             for child in sorted(stage.iterdir()):
                 if child.is_dir():
                     shutil.copytree(child, out / child.name)
-            for name in ("main.tex", "main.bbl", "draft_notes.tex"):
-                if (stage / name).exists():
-                    shutil.copy2(stage / name, out / name)
+                elif (
+                    child.suffix not in set(BUILD_ARTIFACT_SUFFIXES) | {".bib"}
+                    and child.suffix.lower() not in IMAGE_SUFFIXES
+                ):
+                    shutil.copy2(child, out / child.name)
             text = (
                 (out / "main.tex").read_text(encoding="utf-8").replace("% TODO secret note\n", "")
             )
@@ -82,6 +114,10 @@ def fake_externals(monkeypatch: pytest.MonkeyPatch) -> FakeExternals:
     return fake
 
 
+def run_submit(project: Path, out: Path, **options: object) -> None:
+    prepare_submission(str(project), SubmitOptions(output_dir=str(out), **options))
+
+
 class TestPrepare:
     def test_arxiv_pipeline(
         self, tmp_path: Path, fake_externals: FakeExternals, capsys: pytest.CaptureFixture
@@ -93,14 +129,9 @@ class TestPrepare:
         }
         out = tmp_path / "paper_submit"
 
-        prepare_submission(str(project), SubmitOptions(output_dir=str(out), verify=False))
+        run_submit(project, out, verify=False)
 
-        assert sorted(p.relative_to(out).as_posix() for p in out.rglob("*")) == [
-            "figs",
-            "figs/fig1.pdf",
-            "main.bbl",
-            "main.tex",
-        ]
+        assert files(out) == ["aastex701.cls", "figs/fig1.pdf", "main.bbl", "main.tex"]
         flat = (out / "main.tex").read_text(encoding="utf-8")
         assert "TODO" not in flat
         assert "Intro content." in flat
@@ -108,9 +139,14 @@ class TestPrepare:
         assert "linenumbers" not in flat
         assert "\\bibliography{refs}" in flat
         assert (out / "figs" / "fig1.pdf").read_bytes() == b"%PDF-fake-original"
-        captured = capsys.readouterr()
-        assert "Unused macro definitions: unused" in captured.out
-        assert "Line numbers: none." in captured.out
+        captured = capsys.readouterr().out
+        assert "Files kept: 4 — 1 figure(s), class aastex701.cls, bbl main.bbl" in captured
+        assert "Not shipped, project root: Makefile, orcid-ID.png, refs.bib" in captured
+        assert (
+            "Not shipped, other .tex files (inlined when referenced): draft_notes.tex" in captured
+        )
+        assert "Unused macro definitions: unused" in captured
+        assert "Line numbers: none." in captured
 
         after = {
             p.relative_to(project).as_posix(): (p.read_bytes() if p.is_file() else None)
@@ -122,10 +158,9 @@ class TestPrepare:
         project = make_project(tmp_path, lineno=False)
         out = tmp_path / "o"
 
-        prepare_submission(
-            str(project), SubmitOptions(output_dir=str(out), flatten_figures=True, verify=False)
-        )
+        run_submit(project, out, flatten_figures=True, verify=False)
 
+        assert files(out) == ["aastex701.cls", "fig1.pdf", "main.bbl", "main.tex"]
         assert (out / "fig1.pdf").read_bytes() == b"%PDF-fake-original"
         assert not (out / "figs").exists()
         flat = (out / "main.tex").read_text(encoding="utf-8")
@@ -137,95 +172,29 @@ class TestPrepare:
         project = make_project(tmp_path, lineno=True)
 
         with pytest.raises(ValueError, match="must not carry line numbers"):
-            prepare_submission(
-                str(project), SubmitOptions(output_dir=str(tmp_path / "o"), verify=False)
-            )
+            run_submit(project, tmp_path / "o", verify=False)
 
     def test_strip_unused_macros(self, tmp_path: Path, fake_externals: FakeExternals) -> None:
         project = make_project(tmp_path, lineno=False)
         out = tmp_path / "paper_submit"
 
-        prepare_submission(
-            str(project), SubmitOptions(output_dir=str(out), strip_unused_macros=True, verify=False)
-        )
+        run_submit(project, out, strip_unused_macros=True, verify=False)
 
         flat = (out / "main.tex").read_text(encoding="utf-8")
         assert "\\newcommand{\\unused}{X}" not in flat
         assert "\\newcommand{\\keepme}{K}" in flat
 
-    def test_unreferenced_subdir_images_are_pruned(
-        self, tmp_path: Path, fake_externals: FakeExternals, capsys: pytest.CaptureFixture
-    ) -> None:
-        project = make_project(tmp_path, lineno=False)
-        (project / "old_submit").mkdir()
-        (project / "old_submit" / "fig1.pdf").write_bytes(b"%PDF-copy")  # stale tree copy
-        (project / "old_submit" / "extra.pdf").write_bytes(b"%PDF-extra")
-        (project / "figs" / "unrelated.pdf").write_bytes(b"%PDF-unrel")
-        out = tmp_path / "o"
-
-        prepare_submission(
-            str(project), SubmitOptions(output_dir=str(out), flatten_figures=True, verify=False)
-        )
-
-        # only figures/fig1.pdf is referenced (explicit path in main.tex)
-        assert (out / "fig1.pdf").read_bytes() == b"%PDF-fake-original"
-        assert not (out / "extra.pdf").exists()
-        assert not (out / "unrelated.pdf").exists()
-        assert not (out / "old_submit").exists()  # emptied directory removed
-        assert "Pruned 2 unreferenced image(s) under old_submit/" in capsys.readouterr().out
-
-    def test_bare_graphicspath_reference_keeps_subdir_image(
-        self, tmp_path: Path, fake_externals: FakeExternals
-    ) -> None:
-        # the real-paper shape: images in figures/, referenced by bare name
-        project = make_project(tmp_path, lineno=False)
-        (project / "main.tex").write_text(
-            (project / "main.tex")
-            .read_text(encoding="utf-8")
-            .replace(
-                "\\includegraphics{figs/fig1.pdf}",
-                "\\graphicspath{{figs/}}\n\\includegraphics{fig1}",
-            ),
-            encoding="utf-8",
-        )
-        out = tmp_path / "o"
-
-        prepare_submission(
-            str(project), SubmitOptions(output_dir=str(out), flatten_figures=True, verify=False)
-        )
-
-        assert (out / "fig1.pdf").read_bytes() == b"%PDF-fake-original"
-
-    def test_root_images_survive_cleaner_and_pruning(
-        self, tmp_path: Path, fake_externals: FakeExternals
-    ) -> None:
-        # classes load root files conditionally (AASTeX's orcid-ID.png):
-        # the cleaner drops them (its scan cannot see the class), the
-        # pipeline restores them, and pruning never touches the root
-        project = make_project(tmp_path, lineno=False)
-        (project / "orcid-ID.png").write_bytes(b"PNG")
-        out = tmp_path / "o"
-
-        prepare_submission(str(project), SubmitOptions(output_dir=str(out), verify=False))
-
-        assert (out / "orcid-ID.png").read_bytes() == b"PNG"
-
     def test_aas_requires_line_numbers(self, tmp_path: Path, fake_externals: FakeExternals) -> None:
         project = make_project(tmp_path, lineno=False)
 
         with pytest.raises(ValueError, match="requires line numbers"):
-            prepare_submission(
-                str(project),
-                SubmitOptions(output_dir=str(tmp_path / "o"), target="aas", verify=False),
-            )
+            run_submit(project, tmp_path / "o", target="aas", verify=False)
 
     def test_aas_keeps_line_numbers(self, tmp_path: Path, fake_externals: FakeExternals) -> None:
         project = make_project(tmp_path, lineno=True)
         out = tmp_path / "o"
 
-        prepare_submission(
-            str(project), SubmitOptions(output_dir=str(out), target="aas", verify=False)
-        )
+        run_submit(project, out, target="aas", verify=False)
 
         flat = (out / "main.tex").read_text(encoding="utf-8")
         assert "[linenumbers]" in flat
@@ -235,9 +204,7 @@ class TestPrepare:
         (project / "main.bbl").unlink()
 
         with pytest.raises(ValueError, match="\\.bbl"):
-            prepare_submission(
-                str(project), SubmitOptions(output_dir=str(tmp_path / "o"), verify=False)
-            )
+            run_submit(project, tmp_path / "o", verify=False)
 
     def test_no_bibliography_needs_no_bbl(
         self, tmp_path: Path, fake_externals: FakeExternals
@@ -246,21 +213,15 @@ class TestPrepare:
         (project / "main.bbl").unlink()
         (project / "refs.bib").unlink()
         (project / "main.tex").write_text(
-            (project / "main.tex")
-            .read_text(encoding="utf-8")
-            .replace(
-                "\\bibliography{refs}\n",
-                "\\begin{thebibliography}{1}\n"
-                "\\bibitem{x} Someone. Something.\\end{thebibliography}\n",
+            MAIN_TEX.replace("[linenumbers]", "", 1).replace(
+                "\\bibliography{refs}", INLINE_BIBLIOGRAPHY.rstrip("\n")
             ),
             encoding="utf-8",
         )
 
-        prepare_submission(
-            str(project), SubmitOptions(output_dir=str(tmp_path / "o"), verify=False)
-        )
+        run_submit(project, tmp_path / "o", verify=False)
 
-        assert (tmp_path / "o" / "main.tex").is_file()
+        assert files(tmp_path / "o") == ["aastex701.cls", "figs/fig1.pdf", "main.tex"]
 
     def test_default_output_is_timestamped_submit_dir(
         self, tmp_path: Path, fake_externals: FakeExternals
@@ -282,9 +243,7 @@ class TestPrepare:
         old_run = next((project / "submit").iterdir())
         old_run.rename(project / "submit" / "20200101-000000")  # distinct timestamp
 
-        prepare_submission(
-            str(project), SubmitOptions(verify=False)
-        )  # must not see the old main.tex
+        prepare_submission(str(project), SubmitOptions(verify=False))  # must not see the old run
 
         assert len(list((project / "submit").iterdir())) == 2
         assert (project / "submit" / "20200101-000000" / "main.tex").is_file()
@@ -295,18 +254,258 @@ class TestPrepare:
         project = make_project(tmp_path)
 
         with pytest.raises(ValueError, match="must not be the project"):
-            prepare_submission(str(project), SubmitOptions(output_dir=str(project), verify=False))
+            run_submit(project, project, verify=False)
 
     def test_multiple_roots_need_main(self, tmp_path: Path, fake_externals: FakeExternals) -> None:
         project = make_project(tmp_path)
         (project / "other_root.tex").write_text("\\documentclass{article}\n", encoding="utf-8")
 
         with pytest.raises(ValueError, match="multiple root"):
-            prepare_submission(
-                str(project), SubmitOptions(output_dir=str(tmp_path / "o"), verify=False)
-            )
+            run_submit(project, tmp_path / "o", verify=False)
 
-    def test_verify_pass_cleans_artifacts(
+
+class TestRetention:
+    """What ships: auto-discovered content plus the hold list, minus the ignore list."""
+
+    def test_unreferenced_images_do_not_ship(
+        self, tmp_path: Path, fake_externals: FakeExternals, capsys: pytest.CaptureFixture
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        (project / "old_submit").mkdir()
+        (project / "old_submit" / "fig1.pdf").write_bytes(b"%PDF-copy")  # stale tree copy
+        (project / "old_submit" / "extra.pdf").write_bytes(b"%PDF-extra")
+        (project / "figs" / "unrelated.pdf").write_bytes(b"%PDF-unrel")
+        out = tmp_path / "o"
+
+        run_submit(project, out, flatten_figures=True, verify=False)
+
+        # only figs/fig1.pdf is referenced (explicit path in main.tex); the
+        # stale same-named copy never reaches the root, so nothing collides
+        assert files(out) == ["aastex701.cls", "fig1.pdf", "main.bbl", "main.tex"]
+        assert (out / "fig1.pdf").read_bytes() == b"%PDF-fake-original"
+        captured = capsys.readouterr().out
+        assert "Not shipped, project root: Makefile, orcid-ID.png, refs.bib" in captured
+        assert "Not shipped, subdirectories: figs/ (1), old_submit/ (2)" in captured
+
+    def test_bare_graphicspath_reference_keeps_subdir_image(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        # the real-paper shape: images in figures/, referenced by bare name
+        project = make_project(tmp_path, lineno=False)
+        (project / "main.tex").write_text(
+            MAIN_TEX.replace("[linenumbers]", "", 1).replace(
+                "\\includegraphics{figs/fig1.pdf}",
+                "\\graphicspath{{figs/}}\n\\includegraphics{fig1}",
+            ),
+            encoding="utf-8",
+        )
+        out = tmp_path / "o"
+
+        run_submit(project, out, flatten_figures=True, verify=False)
+
+        assert (out / "fig1.pdf").read_bytes() == b"%PDF-fake-original"
+
+    def test_referenced_root_figure_ships(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        (project / "logo.pdf").write_bytes(b"%PDF-logo")
+        (project / "main.tex").write_text(
+            MAIN_TEX.replace("[linenumbers]", "", 1).replace(
+                "\\keepme\n", "\\keepme\n\\includegraphics{logo.pdf}\n"
+            ),
+            encoding="utf-8",
+        )
+        out = tmp_path / "o"
+
+        run_submit(project, out, verify=False)
+
+        assert (out / "logo.pdf").read_bytes() == b"%PDF-logo"
+
+    def test_root_image_ships_when_held(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        # classes load root files conditionally (AASTeX's orcid-ID.png): the
+        # document never names the file, so only the hold list keeps it
+        project = make_project(tmp_path, lineno=False)
+        write_list(project, "hold.txt", "orcid-ID.png")
+        out = tmp_path / "o"
+
+        run_submit(project, out, verify=False)
+
+        assert (out / "orcid-ID.png").read_bytes() == b"PNG"
+
+    def test_hold_list_matches_by_name_glob_and_regex(
+        self, tmp_path: Path, fake_externals: FakeExternals, capsys: pytest.CaptureFixture
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        for rel in ("stale/a.txt", "stale/b.log", "old/x.pdf"):
+            (project / rel).parent.mkdir(parents=True, exist_ok=True)
+            (project / rel).write_bytes(b"x")
+        write_list(
+            project,
+            "hold.txt",
+            "# build recipe and stale notes",
+            "Makefile",
+            "stale/*.txt",
+            "re:^old/",
+        )
+        out = tmp_path / "o"
+
+        run_submit(project, out, verify=False)
+
+        assert files(out) == [
+            "Makefile",
+            "aastex701.cls",
+            "figs/fig1.pdf",
+            "main.bbl",
+            "main.tex",
+            "old/x.pdf",
+            "stale/a.txt",
+        ]
+        assert "held Makefile, old/x.pdf, stale/a.txt" in capsys.readouterr().out
+
+    def test_ignore_list_removes_files(
+        self, tmp_path: Path, fake_externals: FakeExternals, capsys: pytest.CaptureFixture
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        write_list(project, "ignore.txt", "aastex701.cls", "re:^figs/")
+        out = tmp_path / "o"
+
+        run_submit(project, out, verify=False)
+
+        assert files(out) == ["main.bbl", "main.tex"]
+        assert "Ignored — aastex701.cls (aastex701.cls), figs/fig1.pdf (re:^figs/)" in (
+            capsys.readouterr().out
+        )
+
+    def test_ignore_ranks_above_hold(self, tmp_path: Path, fake_externals: FakeExternals) -> None:
+        project = make_project(tmp_path, lineno=False)
+        write_list(project, "hold.txt", "Makefile")
+        write_list(project, "ignore.txt", "Makefile")
+        out = tmp_path / "o"
+
+        run_submit(project, out, verify=False)
+
+        assert "Makefile" not in files(out)
+
+    def test_ignore_cannot_remove_the_main_file(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        write_list(project, "ignore.txt", "main.tex")
+
+        with pytest.raises(ValueError, match=r"removes main\.tex, which the submission needs"):
+            run_submit(project, tmp_path / "o", verify=False)
+
+        assert not (tmp_path / "o").exists()  # nothing is written
+
+    def test_ignore_cannot_remove_a_required_bbl(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        write_list(project, "ignore.txt", "*.bbl")
+
+        with pytest.raises(ValueError, match=r"removes main\.bbl, which the submission needs"):
+            run_submit(project, tmp_path / "o", verify=False)
+
+        assert not (tmp_path / "o").exists()
+
+    def test_held_subdirectory_image_moves_with_flatten_figures(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        (project / "branding").mkdir()
+        (project / "branding" / "logo.png").write_bytes(b"PNG")
+        write_list(project, "hold.txt", "branding/logo.png")
+        out = tmp_path / "o"
+
+        run_submit(project, out, flatten_figures=True, verify=False)
+
+        assert (out / "logo.png").read_bytes() == b"PNG"
+        assert not (out / "branding").exists()
+
+    def test_stale_bbl_of_an_inline_bibliography_document_can_be_ignored(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        (project / "main.tex").write_text(
+            MAIN_TEX.replace("[linenumbers]", "", 1).replace(
+                "\\bibliography{refs}", INLINE_BIBLIOGRAPHY.rstrip("\n")
+            ),
+            encoding="utf-8",
+        )
+        out = tmp_path / "o"
+
+        run_submit(project, out, verify=False)  # a present .bbl always ships
+        assert "main.bbl" in files(out)
+
+        write_list(project, "ignore.txt", "*.bbl")
+        run_submit(project, out, verify=False)
+        assert "main.bbl" not in files(out)
+
+    def test_explicit_list_file_replaces_the_configured_one(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        write_list(project, "hold.txt", "Makefile")
+        explicit = tmp_path / "extra.txt"
+        explicit.write_text("orcid-ID.png\n", encoding="utf-8")
+        out = tmp_path / "o"
+
+        run_submit(project, out, hold=str(explicit), verify=False)
+
+        assert "orcid-ID.png" in files(out)
+        assert "Makefile" not in files(out)
+
+    def test_config_directory_and_git_metadata_never_ship(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        (project / ".git").mkdir()
+        (project / ".git" / "config").write_text("[core]\n", encoding="utf-8")
+        write_list(project, "hold.txt", "*")  # hold everything
+        out = tmp_path / "o"
+
+        run_submit(project, out, verify=False)
+
+        shipped = files(out)
+        assert not [rel for rel in shipped if rel.startswith((".git/", ".tex-tool/"))]
+        assert "refs.bib" in shipped
+        assert "orcid-ID.png" in shipped
+
+    def test_unmatched_patterns_are_noted(
+        self, tmp_path: Path, fake_externals: FakeExternals, capsys: pytest.CaptureFixture
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        write_list(project, "hold.txt", "orcid_id.png")  # a typo: no such file
+        write_list(project, "ignore.txt", "absent.cls")
+        out = tmp_path / "o"
+
+        run_submit(project, out, verify=False)
+
+        captured = capsys.readouterr().out
+        assert "Note: hold pattern matches no project file: orcid_id.png" in captured
+        assert "Note: ignore pattern matches no project file: absent.cls" in captured
+
+    def test_missing_list_file_is_an_error(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+
+        with pytest.raises(ValueError, match="list file not found"):
+            run_submit(project, tmp_path / "o", hold="absent.txt", verify=False)
+
+    def test_invalid_regex_is_an_error(self, tmp_path: Path, fake_externals: FakeExternals) -> None:
+        project = make_project(tmp_path, lineno=False)
+        write_list(project, "ignore.txt", "re:([")
+
+        with pytest.raises(ValueError, match=r"ignore\.txt, line 1: invalid regular expression"):
+            run_submit(project, tmp_path / "o", verify=False)
+
+
+class TestVerify:
+    def test_pass_cleans_artifacts(
         self,
         tmp_path: Path,
         fake_externals: FakeExternals,
@@ -320,7 +519,7 @@ class TestPrepare:
         )
         monkeypatch.setattr("tex_tool.submit.prepare.pdf_text", lambda _pdf: "same words")
 
-        prepare_submission(str(project), SubmitOptions(output_dir=str(out)))
+        run_submit(project, out)
 
         assert not (out / "main.pdf").exists()
         assert not (out / "main.aux").exists()
@@ -328,7 +527,7 @@ class TestPrepare:
         assert "Verify (compile method): PASS" in captured
         assert "Verify (processing): PASS" in captured
 
-    def test_verify_refuses_project_without_pdf(
+    def test_refuses_project_without_pdf(
         self,
         tmp_path: Path,
         fake_externals: FakeExternals,
@@ -336,7 +535,6 @@ class TestPrepare:
     ) -> None:
         project = make_project(tmp_path, lineno=False)
         (project / "main.pdf").unlink()
-        out = tmp_path / "o"
         compiled = []
         monkeypatch.setattr(
             "tex_tool.submit.prepare.compile_and_extract",
@@ -344,7 +542,7 @@ class TestPrepare:
         )
 
         with pytest.raises(ValueError, match="no main\\.pdf"):
-            prepare_submission(str(project), SubmitOptions(output_dir=str(out)))
+            run_submit(project, tmp_path / "o")
 
         assert not compiled  # the refusal comes before any compile
 
@@ -354,11 +552,23 @@ class TestPrepare:
         project = make_project(tmp_path, lineno=False)
         (project / "main.pdf").unlink()
 
-        prepare_submission(
-            str(project), SubmitOptions(output_dir=str(tmp_path / "o"), verify=False)
-        )
+        run_submit(project, tmp_path / "o", verify=False)
 
         assert (tmp_path / "o" / "main.tex").is_file()
+
+    def test_project_build_pdf_never_ships(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        # the project's own <stem>.pdf is a build artifact of the user's
+        # editor: with --no-verify nothing is compiled, and the file itself
+        # never reaches the deliverable
+        project = make_project(tmp_path, lineno=False)
+        (project / "old_submit").mkdir()
+        (project / "old_submit" / "main.pdf").write_bytes(b"%PDF-stale-copy")
+
+        run_submit(project, tmp_path / "o", verify=False)
+
+        assert files(tmp_path / "o") == ["aastex701.cls", "figs/fig1.pdf", "main.bbl", "main.tex"]
 
     def test_compile_method_file_overrides_vscode(
         self,
@@ -384,9 +594,7 @@ class TestPrepare:
         )
         monkeypatch.setattr("tex_tool.submit.prepare.pdf_text", lambda _pdf: "same words")
 
-        prepare_submission(
-            str(project), SubmitOptions(output_dir=str(tmp_path / "o"), compile_method=str(method))
-        )
+        run_submit(project, tmp_path / "o", compile_method=str(method))
 
         assert len(seen_steps) == 2  # staged copy + flattened output
         assert seen_steps[0][0].command == "xelatex"
@@ -398,12 +606,9 @@ class TestPrepare:
         project = make_project(tmp_path, lineno=False)
 
         with pytest.raises(ValueError, match="compile-method file not found"):
-            prepare_submission(
-                str(project),
-                SubmitOptions(output_dir=str(tmp_path / "o"), compile_method="absent.txt"),
-            )
+            run_submit(project, tmp_path / "o", compile_method="absent.txt")
 
-    def test_verify_method_fail_raises(
+    def test_method_fail_raises(
         self,
         tmp_path: Path,
         fake_externals: FakeExternals,
@@ -417,9 +622,9 @@ class TestPrepare:
         )
 
         with pytest.raises(RuntimeError, match=r"Verify \(compile method\): FAIL"):
-            prepare_submission(str(project), SubmitOptions(output_dir=str(out)))
+            run_submit(project, out)
 
-    def test_verify_processing_fail_raises(
+    def test_processing_fail_raises(
         self,
         tmp_path: Path,
         fake_externals: FakeExternals,
@@ -435,7 +640,7 @@ class TestPrepare:
         monkeypatch.setattr("tex_tool.submit.prepare.compile_and_extract", fake_extract)
 
         with pytest.raises(RuntimeError, match=r"Verify \(processing\): FAIL"):
-            prepare_submission(str(project), SubmitOptions(output_dir=str(out)))
+            run_submit(project, out)
 
 
 class TestFindMainTex:
@@ -465,8 +670,32 @@ class TestSubmitCli:
         assert "\\newcommand{\\unused}{X}" not in flat
         assert "Submission-ready copy" in capsys.readouterr().out
 
+    def test_cli_accepts_list_flags(self, tmp_path: Path, fake_externals: FakeExternals) -> None:
+        project = make_project(tmp_path, lineno=False)
+        hold = tmp_path / "hold.txt"
+        hold.write_text("Makefile\n", encoding="utf-8")
+        ignore = tmp_path / "ignore.txt"
+        ignore.write_text("aastex701.cls\n", encoding="utf-8")
+        out = tmp_path / "o"
+
+        main(
+            [
+                "submit",
+                str(project),
+                "-o",
+                str(out),
+                "--no-verify",
+                "--hold",
+                str(hold),
+                "--ignore",
+                str(ignore),
+            ]
+        )
+
+        assert files(out) == ["Makefile", "figs/fig1.pdf", "main.bbl", "main.tex"]
+
     def test_cli_accepts_compile_method_flag(
-        self, tmp_path: Path, fake_externals: FakeExternals, capsys: pytest.CaptureFixture
+        self, tmp_path: Path, fake_externals: FakeExternals
     ) -> None:
         project = make_project(tmp_path, lineno=False)
         out = tmp_path / "o"
@@ -508,6 +737,7 @@ class TestSubmitLive:
         project = tmp_path / "live"
         (project / "sec").mkdir(parents=True)
         (project / "figs").mkdir()
+        (project / "data").mkdir()
         (project / "main.tex").write_text(
             "\\documentclass{article}\n"
             "\\usepackage{graphicx}\n"
@@ -521,6 +751,12 @@ class TestSubmitLive:
         )
         (project / "sec" / "intro.tex").write_text("Hello intro.\n", encoding="utf-8")
         shutil.copy2(article.parent / "fig.pdf", project / "figs" / "fig.pdf")
+        (project / "data" / "keep-me.txt").write_text(
+            "held through the config directory\n", encoding="utf-8"
+        )
+        (project / "README.txt").write_text("no figure command names this file\n", encoding="utf-8")
+        (project / ".tex-tool").mkdir()
+        (project / ".tex-tool" / "hold.txt").write_text("data/keep-me.txt\n", encoding="utf-8")
         (project / "refs.bib").write_text(
             "@article{doe2020,\n author = {Doe, J.},\n title = {Probe},\n year = {2020},\n}\n",
             encoding="utf-8",
@@ -547,7 +783,7 @@ class TestSubmitLive:
         assert "lineno" not in flat
         assert "\\deadmacro" not in flat
         assert "Hello intro." in flat
-        assert not list(out.rglob("*.bib"))
+        assert files(out) == ["data/keep-me.txt", "figs/fig.pdf", "main.bbl", "main.tex"]
 
 
 class TestSubmitLiveAastex701:
@@ -583,6 +819,4 @@ class TestSubmitLiveAastex701:
         assert "Verify (compile method): PASS" in captured
         assert "Verify (processing): PASS" in captured
         out = next((project / "submit").iterdir())
-        assert (out / "sample7.tex").is_file()
-        assert (out / ".gitignore").is_file()
-        assert not [p for p in out.rglob("*") if p.suffix in (".aux", ".log", ".pdf")]
+        assert files(out) == [".gitignore", "aastex701.cls", "sample7.tex"]

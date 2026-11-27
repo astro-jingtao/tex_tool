@@ -2,6 +2,20 @@
 
 Notable changes, newest first.
 
+## 2026-11-27
+
+### Added
+
+- `submit` file retention: the deliverable keeps exactly `(auto-discovered ∪ hold) − ignore`. Auto-discovered content is the flattened file, the images its figure commands resolve to, the `.cls` named by `\documentclass`, and the `<stem>.bbl` beside the main file. Two user lists add and remove project files unconditionally: `.tex-tool/hold.txt` and `.tex-tool/ignore.txt` inside the project, or the files `--hold FILE`/`--ignore FILE` name. One glob or `re:` regular expression per line, matched against the project-relative path; the run prints what shipped by which source and what stayed behind.
+- Per-project configuration directory `.tex-tool/` with fixed file names (`hold.txt`, `ignore.txt`); a flag naming a file replaces the directory's file of that kind.
+
+### Changed
+
+- `submit` no longer ships whatever `arxiv_latex_cleaner` happens to keep. Root files such as a `Makefile` or stray notes used to land in the deliverable; they now stay behind unless held. Root images are no longer restored or exempt automatically — AASTeX's conditionally loaded `orcid-ID.png` ships through the hold list, and the run names it among the files that stayed behind when it is not.
+- Figure resolution follows graphicx fully: every `\graphicspath` directory is tried in front of any file argument, and the starred form `\includegraphics*` counts as a figure command.
+- `.git/` and `.tex-tool/` are never copied into the staging area.
+- Library entry: `prepare_submission(project_dir, options=SubmitOptions())` replaces the keyword-argument list of `prepare_submission`.
+
 ## 2026-11-13
 
 ### Added

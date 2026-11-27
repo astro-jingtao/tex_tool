@@ -14,14 +14,21 @@ file. Two different directories may not ship images with the same stem —
 graphicx resolves bare names by extension, so the rewrite would silently
 point both references at one file; that is an error the user resolves by
 renaming.
+
+The same figure commands are the document's references to image files.
+``FigureReferences`` answers, for an image file, which reference resolves to
+it the way graphicx would find the file — the retention step ships exactly
+those images.
 """
 
 from pathlib import Path
+import posixpath
 import re
+from typing import Optional
 
 IMAGE_SUFFIXES = {".pdf", ".png", ".jpg", ".jpeg", ".eps"}
 
-_INCLUDEGRAPHICS = re.compile(r"\\includegraphics\s*(?:\[[^\]]*\])?\s*\{([^}]+)\}")
+_INCLUDEGRAPHICS = re.compile(r"\\includegraphics\*?\s*(?:\[[^\]]*\])?\s*\{([^}]+)\}")
 _GRAPHICSPATH = re.compile(r"^[ \t]*\\graphicspath\s*\{(.*)\}[ \t]*$", re.MULTILINE)
 _PATH_ENTRY = re.compile(r"\{([^}]*)\}")
 
@@ -90,40 +97,44 @@ def graphicspath_dirs(text: str) -> set[str]:
     return dirs
 
 
-def unreferenced_images(tree: Path, main_name: str, encoding: str = "utf-8") -> list[Path]:
-    """Subdirectory images of *tree* no figure command of the main file resolves to.
+class FigureReferences:
+    """Where the figure commands of a document text point.
 
-    Resolution mirrors graphicx: an argument carrying a directory matches
-    only that exact path (with or without extension); a bare argument
-    matches by name or stem inside a ``\\graphicspath`` directory only.
-    Images at the tree root are never listed — classes load root files
-    conditionally (AASTeX picks up ``orcid-ID.png`` that way), beyond
-    what a scan of the main file sees.
+    A figure command is ``\\includegraphics`` or one of the AASTeX figure
+    macros; its file argument is a reference. An instance answers which
+    reference resolves to a given image file.
     """
-    text = (tree / main_name).read_text(encoding=encoding)
-    arguments = {argument.casefold() for argument in _figure_arguments(text)}
-    dirs = {entry.casefold() for entry in graphicspath_dirs(text)}
-    unreferenced = []
-    for path in sorted(tree.rglob("*")):
-        if not path.is_file() or path.parent == tree or path.suffix.lower() not in IMAGE_SUFFIXES:
-            continue
-        rel = path.relative_to(tree).as_posix()
-        directory = rel.rsplit("/", 1)[0] if "/" in rel else "."
-        name, stem = path.name.casefold(), path.stem.casefold()
-        rel_cf = rel.casefold()
-        suffixless = rel_cf[: -len(path.suffix)].casefold() if path.suffix else rel_cf
-        resolved = any(
-            ("/" in argument and argument in (rel_cf, suffixless))
-            or (
-                "/" not in argument
-                and directory.casefold() in dirs
-                and argument in (name, stem)
-            )
-            for argument in arguments
-        )
-        if not resolved:
-            unreferenced.append(path)
-    return unreferenced
+
+    def __init__(self, text: str) -> None:
+        """Collect the figure arguments and ``\\graphicspath`` directories of *text*."""
+        self.arguments = frozenset(_figure_arguments(text))
+        self.directories = frozenset(graphicspath_dirs(text))
+
+    def resolving_argument(self, rel: str) -> Optional[str]:
+        """The figure argument resolving to the image at path *rel*, else None.
+
+        *rel* is the image's path relative to the document's directory.
+        Resolution mirrors graphicx: every ``\\graphicspath`` directory —
+        the working directory always among them — is tried as a prefix in
+        front of each argument, and the resulting path must equal the
+        image's path with or without its extension.
+        """
+        target = _normalized(rel).casefold()
+        extension = posixpath.splitext(target)[1]
+        head = target[: -len(extension)] if extension else target
+        for argument in sorted(self.arguments):
+            prefixed = argument.casefold()
+            if any(
+                _resolve_path(directory, prefixed) in (target, head)
+                for directory in self.directories
+            ):
+                return argument
+        return None
+
+
+def _resolve_path(directory: str, argument: str) -> str:
+    """The path graphicx tries: *argument* behind one ``\\graphicspath`` directory."""
+    return posixpath.normpath(posixpath.join(directory, argument))
 
 
 def flatten_figures(tree: Path, main_name: str, encoding: str = "utf-8") -> list[str]:

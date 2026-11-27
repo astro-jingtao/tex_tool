@@ -151,9 +151,9 @@ Options:
 
 ### Submission preparation
 
-- Modules: `tex_tool.submit.prepare` (pipeline orchestration and CLI), `tex_tool.submit.linenumbers` (line-number policy checks), `tex_tool.submit.figs` (figure flattening), `tex_tool.submit.macros` (unused-macro detection and stripping), `tex_tool.submit.verify` (compile-method resolution and compile-and-compare verification)
+- Modules: `tex_tool.submit.prepare` (pipeline orchestration and CLI), `tex_tool.submit.config` (the project's configuration directory), `tex_tool.submit.retention` (which project files ship), `tex_tool.submit.linenumbers` (line-number policy checks), `tex_tool.submit.figs` (figure reference resolution and flattening), `tex_tool.submit.macros` (unused-macro detection and stripping), `tex_tool.submit.verify` (compile-method resolution and compile-and-compare verification)
 - CLI: `tex-tool submit`
-- Full behavior reference: [docs/submit.md](docs/submit.md)
+- Full behavior reference: [docs/submit.md](docs/submit.md); the file-selection rule: [docs/submit-retention.md](docs/submit-retention.md)
 
 Builds a flattened, submission-ready copy of a whole LaTeX project — every step runs on a temp copy:
 
@@ -169,9 +169,12 @@ tex-tool submit path/to/project --flatten-figures --strip-unused-macros
 
 # pin the verification build with an explicit command list (one per line)
 tex-tool submit path/to/project --compile-method build.txt
+
+# keep the ORCID icon AASTeX loads conditionally: <project>/.tex-tool/hold.txt holds "orcid-ID.png"
+tex-tool submit path/to/project --flatten-figures
 ```
 
-The pipeline: `arxiv_latex_cleaner` strips comments and drops unreferenced files and the `.bib` (a `<stem>.bbl` must already exist next to the main file for `\bibliography` documents); `latexpand` inlines `\input`/`\include` into the single main `.tex`; `--flatten-figures` moves subdirectory figures to the root and rewrites the references; the `--target` line-number policy is checked, never edited (`arxiv` refuses active line numbers, `aas` requires them); unused macro definitions are reported and optionally stripped. Verification reads the original project's existing `<stem>.pdf` (a missing PDF is an error — compile the project first), compiles the staged copy and the flattened output with the compile method taken from `--compile-method FILE` when given (one command per line; problems are errors, not fallbacks), else the project's VSCode LaTeX Workshop settings when usable (default: `pdflatex` twice), and compares the PDF word streams — original vs staged copy validates the method, staged copy vs output the processing. The output directory carries its own `.gitignore`.
+The pipeline: `arxiv_latex_cleaner` strips comments (a `<stem>.bbl` must already exist next to the main file for `\bibliography` documents); `latexpand` inlines `\input`/`\include` into the single main `.tex`; the deliverable then keeps exactly `(auto-discovered ∪ hold) − ignore` — the flattened file, the images its figure commands resolve to, the `.cls` it names, its `.bbl`, plus the files matched by the project's hold list, minus those matched by its ignore list (`.tex-tool/hold.txt` and `.tex-tool/ignore.txt`, or the files `--hold`/`--ignore` name: one glob or `re:` regex per line, matched against project-relative paths). A project file no command names — a `Makefile`, a class's conditionally loaded `orcid-ID.png` — ships only when held. `--flatten-figures` moves subdirectory figures to the root and rewrites the references; the `--target` line-number policy is checked, never edited (`arxiv` refuses active line numbers, `aas` requires them); unused macro definitions are reported and optionally stripped. Verification reads the original project's existing `<stem>.pdf` (a missing PDF is an error — compile the project first), compiles the staged copy and the flattened output with the compile method taken from `--compile-method FILE` when given (one command per line; problems are errors, not fallbacks), else the project's VSCode LaTeX Workshop settings when usable (default: `pdflatex` twice), and compares the PDF word streams — original vs staged copy validates the method, staged copy vs output the processing. The output directory carries its own `.gitignore`.
 
 ### Abstract extraction for arXiv
 
