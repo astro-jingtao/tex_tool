@@ -23,13 +23,18 @@ The original project is never modified — every step runs on a temp copy:
    project (through its existing ``<stem>.pdf``, which the user's own build
    must have produced — the pipeline never compiles the original), the
    staged copy, and the flattened output — with the compile method taken
-   from ``--compile-method FILE`` when given, else the project's
-   ``.tex-tool/compile-method.txt`` when present, else the project's VSCode
-   LaTeX Workshop settings when usable (default fallback: pdflatex twice).
+   from ``--compile-method FILE`` when given, else ``compile_method`` in the
+   project's ``tex_tool.toml`` when set, else the project's VSCode LaTeX
+   Workshop settings when usable (default fallback: pdflatex twice).
    Original vs staged copy validates the method; staged copy vs output
    validates the processing. ``--keep-pdf`` leaves the PDF compiled from
    the flattened output in the output directory; under ``--no-verify`` the
    output is compiled once for that purpose.
+
+The project's ``tex_tool.toml`` (``[submit]`` table — see
+``tex_tool.submit.config``) supplies the root file, the output directory,
+the compile method and the two file lists; a flag given by hand wins for
+its own setting.
 """
 
 import argparse
@@ -44,13 +49,7 @@ import time
 from typing import Optional
 
 from tex_tool.submit import linenumbers
-from tex_tool.submit.config import (
-    COMPILE_METHOD_FILENAME,
-    CONFIG_DIRNAME,
-    HOLD_FILENAME,
-    IGNORE_FILENAME,
-    resolve_config_file,
-)
+from tex_tool.submit.config import SUBMIT_TABLE, discover_config, load_config
 from tex_tool.submit.figs import flatten_figures
 from tex_tool.submit.macros import scan_unused, strip_unused
 from tex_tool.submit.retention import (
@@ -59,13 +58,17 @@ from tex_tool.submit.retention import (
     describe,
     inventory,
     load_patterns,
+    parse_patterns,
     plan_retention,
 )
 from tex_tool.submit.verify import (
     BUILD_ARTIFACT_SUFFIXES,
+    CompileStep,
     compile_and_extract,
     compile_pdf,
     diff_texts,
+    parse_compile_method,
+    parse_compile_method_file,
     pdf_text,
     resolve_compile_method,
 )
@@ -81,8 +84,17 @@ ARXIV_SOURCE_LIMIT = 50 * 1024 * 1024  # bytes; arXiv hard limit on source size
 
 @dataclass(frozen=True)
 class SubmitOptions:
-    """Everything ``submit`` does beyond locating the project."""
+    """Everything ``submit run`` does beyond locating the project.
 
+    A value given here wins over the project's configuration file for its
+    own setting; ``None`` leaves the setting to the file or the default.
+    ``config`` names a configuration file (``--config``) that replaces the
+    project's ``tex_tool.toml``; ``compile_method``, ``hold`` and ``ignore``
+    name files (``--compile-method``, ``--hold``, ``--ignore``) whose content
+    replaces the file's list of that kind.
+    """
+
+    config: Optional[str] = None
     output_dir: Optional[str] = None
     main_tex: Optional[str] = None
     target: str = DEFAULT_TARGET
@@ -248,7 +260,7 @@ def _verify(
     stage: Path,
     out_dir: Path,
     stem: str,
-    method_file: Optional[Path],
+    method: Optional[tuple[tuple[CompileStep, ...], str]],
     *,
     keep_pdf: bool = False,
 ) -> None:
@@ -260,14 +272,13 @@ def _verify(
     or the project's existing PDF is stale. Leg 2 (staged copy vs output)
     validates the flatten + clean processing. The original project is never
     compiled by the pipeline: it enters only through its existing PDF,
-    which the user's own build must have produced. The method comes from
-    *method_file* — the file ``--compile-method`` names, else
-    ``.tex-tool/compile-method.txt`` when the project carries one — else
-    the project's VSCode settings, else the default. With *keep_pdf*, the
-    PDF compiled from the output stays in the output directory.
+    which the user's own build must have produced. *method* is the compile
+    method the user wrote (steps and label), or None for the project's
+    VSCode settings, else the default. With *keep_pdf*, the PDF compiled
+    from the output stays in the output directory.
     """
-    steps, method = resolve_compile_method(project, method_file)
-    print(f"Verifying (compile method: {method}) ...")
+    steps, description = resolve_compile_method(project, method)
+    print(f"Verifying (compile method: {description}) ...")
     original_pdf = project / f"{stem}.pdf"
     if not original_pdf.exists():
         raise ValueError(
@@ -301,19 +312,17 @@ def _verify(
         )
 
 
-def _excluded_dirs(project: Path, output: Path) -> set[Path]:
+def _excluded_paths(project: Path, output: Path, config_file: Optional[Path]) -> set[Path]:
     """Project paths the staging copy and root detection must never see.
 
-    Tool state that belongs to no submission: the ``.tex-tool/``
-    configuration directory, version-control metadata, the default
-    ``submit/`` output root (it may hold older timestamped outputs) and,
-    when the output sits inside the project, the output path itself.
+    Tool state that belongs to no submission: the configuration file,
+    version-control metadata, the default ``submit/`` output root (it may
+    hold older timestamped outputs) and, when the output sits inside the
+    project, the output path itself.
     """
-    excluded = {
-        project / DEFAULT_SUBMIT_DIRNAME,
-        project / CONFIG_DIRNAME,
-        project / GIT_DIRNAME,
-    }
+    excluded = {project / DEFAULT_SUBMIT_DIRNAME, project / GIT_DIRNAME}
+    if config_file is not None and project in config_file.parents:
+        excluded.add(config_file)
     if project in output.parents:
         excluded.add(output)
     return excluded
@@ -342,15 +351,17 @@ def _drop_build_artifacts(directory: Path, stem: str, *, keep_pdf: bool = False)
             artifact.unlink()
 
 
-def _build_pdf(project: Path, out_dir: Path, stem: str, method_file: Optional[Path]) -> None:
+def _build_pdf(
+    project: Path, out_dir: Path, stem: str, method: Optional[tuple[tuple[CompileStep, ...], str]]
+) -> None:
     """Compile the flattened output once, so that its PDF stays in the deliverable.
 
     The run without verification compiles nothing on its own; ``--keep-pdf``
     then means one compile of the output with the resolved compile method —
     no comparison against the project's own build.
     """
-    steps, method = resolve_compile_method(project, method_file)
-    print(f"Building {stem}.pdf from the flattened copy (compile method: {method}) ...")
+    steps, description = resolve_compile_method(project, method)
+    print(f"Building {stem}.pdf from the flattened copy (compile method: {description}) ...")
     compile_pdf(out_dir, stem, steps)
     _drop_build_artifacts(out_dir, stem, keep_pdf=True)
     print(f"Kept {stem}.pdf in the output directory (--keep-pdf).")
@@ -419,25 +430,61 @@ def _place_output(clean_out: Path, output: Path, project: Path, main_name: str) 
     _final_checks(output, main_name)
 
 
+def _resolve_output(
+    given: Optional[str], configured: Optional[str], project: Path, timestamp: str
+) -> Path:
+    """The output directory: ``-o`` (relative to the working directory), else the
+    configuration file's ``output`` (relative to the project root, where the file
+    lives), else the timestamped default."""
+    if given is not None:
+        return Path(given).resolve()
+    if configured is not None:
+        return (project / configured).resolve()
+    return project / DEFAULT_SUBMIT_DIRNAME / timestamp
+
+
+def _patterns(
+    given: Optional[str], configured: Optional[Sequence[str]], source: Optional[Path], key: str
+) -> tuple[Pattern, ...]:
+    """Patterns of the *key* list: the file the flag names, else the configuration file's."""
+    if given is not None:
+        return load_patterns(Path(given))
+    if configured is not None:
+        return parse_patterns("\n".join(configured), f"{source} [{SUBMIT_TABLE}].{key}")
+    return ()
+
+
+def _compile_method(
+    given: Optional[str], configured: Optional[Sequence[str]], source: Optional[Path]
+) -> Optional[tuple[tuple[CompileStep, ...], str]]:
+    """The compile method the user wrote — its steps with the label naming their
+    origin — or None when nothing was written and the project's own build is read."""
+    if given is not None:
+        path = Path(given)
+        return parse_compile_method_file(path), f"--compile-method {path.name}"
+    if configured is not None:
+        label = f"{source.name} [{SUBMIT_TABLE}].compile_method"
+        return parse_compile_method(configured, label), label
+    return None
+
+
 def prepare_submission(project_dir: str, options: SubmitOptions = DEFAULT_OPTIONS) -> None:
     """Build the submission-ready copy of *project_dir*; see the module docstring."""
     project = Path(project_dir).resolve()
     if not project.is_dir():
         raise ValueError(f"project directory not found: {project_dir}")
     timestamp = time.strftime("%Y%m%d-%H%M%S")
-    output = (
-        Path(options.output_dir).resolve()
-        if options.output_dir
-        else project / DEFAULT_SUBMIT_DIRNAME / timestamp
-    )
+    config_file = discover_config(project, options.config)
+    config = load_config(config_file)
+    output = _resolve_output(options.output_dir, config.output, project, timestamp)
     if output == project:
         raise ValueError("output directory must not be the project directory itself")
-    excluded = _excluded_dirs(project, output)
-    main_name = Path(options.main_tex or find_main_tex(project, excluded)).name
+    excluded = _excluded_paths(project, output, config_file)
+    main_name = Path(options.main_tex or config.main or find_main_tex(project, excluded)).name
     stem = Path(main_name).stem
-    hold = load_patterns(resolve_config_file(project, options.hold, HOLD_FILENAME))
-    ignore = load_patterns(resolve_config_file(project, options.ignore, IGNORE_FILENAME))
-    method_file = resolve_config_file(project, options.compile_method, COMPILE_METHOD_FILENAME)
+    hold = _patterns(options.hold, config.hold, config_file, "hold")
+    ignore = _patterns(options.ignore, config.ignore, config_file, "ignore")
+    method = _compile_method(options.compile_method, config.compile_method, config_file)
 
     with tempfile.TemporaryDirectory(prefix="tex_tool-submit-") as tmpdir:
         stage = Path(tmpdir) / "project"
@@ -450,9 +497,9 @@ def prepare_submission(project_dir: str, options: SubmitOptions = DEFAULT_OPTION
         _finish_copy(clean_out, main_name, options)
         _place_output(clean_out, output, project, main_name)
         if options.verify:
-            _verify(project, stage, output, stem, method_file, keep_pdf=options.keep_pdf)
+            _verify(project, stage, output, stem, method, keep_pdf=options.keep_pdf)
         elif options.keep_pdf:
-            _build_pdf(project, output, stem, method_file)
+            _build_pdf(project, output, stem, method)
 
     print(f"Submission-ready copy: {output}")
     for path in sorted(p.relative_to(output).as_posix() for p in output.rglob("*")):
@@ -464,14 +511,21 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> None:
     parser = subparsers.add_parser(COMMAND, help=COMMAND_HELP)
     parser.add_argument("project_dir", help="LaTeX project directory (never modified)")
     parser.add_argument(
+        "--config",
+        metavar="FILE",
+        help="configuration file (default: <project>/tex_tool.toml when present; replaces it)",
+    )
+    parser.add_argument(
         "-o",
         "--output",
-        help="output directory (default: <project>/submit/<timestamp>, git-ignored)",
+        help="output directory (default: the configuration file's output, else "
+        "<project>/submit/<timestamp>, git-ignored)",
     )
     parser.add_argument(
         "--main",
         metavar="FILE",
-        help="root .tex file name inside the project (auto-detected when omitted)",
+        help="root .tex file name inside the project (replaces the configuration file's "
+        "main; auto-detected when neither)",
     )
     parser.add_argument(
         "--target",
@@ -492,21 +546,21 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> None:
     parser.add_argument(
         "--compile-method",
         metavar="FILE",
-        help="compile-method file, one command per line (default: .tex-tool/compile-method.txt "
-        "when present; overrides the .vscode recipe; "
+        help="compile-method file, one command per line (replaces the configuration file's "
+        "compile_method; overrides the .vscode recipe; "
         "placeholders %%DOC%% %%DOCFILE%% %%DIR%% %%OUTDIR%% supported)",
     )
     parser.add_argument(
         "--hold",
         metavar="FILE",
         help="hold list, one pattern per line: project files that ship unconditionally "
-        "(default: .tex-tool/hold.txt when present)",
+        "(replaces the configuration file's hold list)",
     )
     parser.add_argument(
         "--ignore",
         metavar="FILE",
         help="ignore list, one pattern per line: project files that never ship "
-        "(default: .tex-tool/ignore.txt when present)",
+        "(replaces the configuration file's ignore list)",
     )
     parser.add_argument(
         "--no-verify",
@@ -527,6 +581,7 @@ def run(args: argparse.Namespace) -> None:
     prepare_submission(
         args.project_dir,
         SubmitOptions(
+            config=args.config,
             output_dir=args.output,
             main_tex=args.main,
             target=args.target,

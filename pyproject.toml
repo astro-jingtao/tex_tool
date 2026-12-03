@@ -12,6 +12,8 @@ dependencies = [
     # removed it, and no v2 release installs below Python 3.10 — see
     # ISSUE.md for the migration plan. Keep the resolver on the 1.x line.
     "bibtexparser>=1.4.0,<2",
+    # tomllib joined the standard library in 3.11; below that tomli is the same parser.
+    "tomli>=2.0.1; python_version < '3.11'",
 ]
 
 [project.optional-dependencies]

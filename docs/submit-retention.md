@@ -36,12 +36,12 @@ Auto-discovered content is what the document itself names. The rules read the fl
 
 The two lists are the user's part of the rule. The **hold list** keeps files unconditionally; the **ignore list** removes them unconditionally.
 
-| List | File in the configuration directory | Flag that replaces the file | Effect |
+| List | Key in `tex_tool.toml` | Flag that replaces the list | Effect |
 | --- | --- | --- | --- |
-| Hold | `.tex-tool/hold.txt` | `--hold FILE` | A matching file ships even when nothing auto-discovers it. |
-| Ignore | `.tex-tool/ignore.txt` | `--ignore FILE` | A matching file never ships. |
+| Hold | `[submit]` `hold` — an array of patterns | `--hold FILE` | A matching file ships even when nothing auto-discovers it. |
+| Ignore | `[submit]` `ignore` — an array of patterns | `--ignore FILE` | A matching file never ships. |
 
-A flag naming a file replaces the configuration directory's file of that kind for the run; the two are not merged. Without either, the list is empty. A list file that does not exist is an error; an empty one holds no patterns.
+A flag naming a file replaces the configuration file's list of that kind for the run; the two are not merged. Without either, the list is empty. A list file that does not exist is an error; an empty list holds no patterns. The pattern grammar is the same in both places: one pattern per string of the array, one per line of a file.
 
 ### Pattern grammar
 
@@ -52,7 +52,7 @@ One pattern per line. Blank lines and lines that start with `#` are skipped. A p
 | Glob (default) | Anything without the `re:` prefix. A plain file name is a glob without wildcards. | The whole path matches the shell-style pattern. `*` and `?` also match `/`. | `Makefile` — that one file. `*.bst` — every `.bst` file, at any depth. `to_submit/*` — everything under `to_submit/`. |
 | Regular expression | `re:` followed by a Python regular expression. | The expression is found anywhere in the path; anchor it with `^` and `$` to match the whole path. | `re:^to_submit/\d{4}/` — the dated submission trees. `re:orcid` — any path containing `orcid`. |
 
-Matching is case-sensitive in both forms. An invalid regular expression is an error naming the list file and the line. A pattern that matches no project file changes nothing and is reported with a note, so a mistyped name is visible.
+Matching is case-sensitive in both forms. An invalid regular expression is an error naming the list file — or the configuration file's list — and the line. In `tex_tool.toml`, a pattern carrying backslashes goes in a literal string — `'re:^to_submit/\d{4}/'` — because a basic string would read `\d` as an escape sequence. A pattern that matches no project file changes nothing and is reported with a note, so a mistyped name is visible.
 
 ### Precedence and its one limit
 
@@ -66,19 +66,13 @@ The limit: the ignore list cannot remove a file the submission is defined by —
 
 A held file keeps its project-relative path in the deliverable, with one exception: `--flatten-figures` moves every subdirectory image to the output root, a held image included. Only figure commands are rewritten, so a held image that another command names by its directory path loses that reference.
 
-Hold is unconditional in both directions. A pattern that matches a `.tex` file `latexpand` inlined ships the original beside the flattened file — `hold.txt` reading `*` hands the deliverable every project file it can reach.
+Hold is unconditional in both directions. A pattern that matches a `.tex` file `latexpand` inlined ships the original beside the flattened file — a hold list reading `*` hands the deliverable every project file it can reach.
 
-## The configuration directory
+## The configuration file
 
-`.tex-tool/` inside the project holds the command's configuration in files of fixed names, so a project carries its settings without command-line flags:
+`tex_tool.toml` inside the project holds the command's configuration — the root file, the output directory, the compile method and the two lists — in one `[submit]` table, so a project carries its settings without command-line flags. The keys, their types and the precedence of the flags over them are tabulated in [Configuration file](submit.md#configuration-file); `--config FILE` replaces the whole file for a run.
 
-| File | Content | Read when |
-| --- | --- | --- |
-| `compile-method.txt` | The verification build, one command per line — see [compile method resolution](submit.md#compile-method-resolution). | Present, or `--compile-method` names another file; only when a compile runs. |
-| `hold.txt` | Hold patterns. | Present, or `--hold` names another file. |
-| `ignore.txt` | Ignore patterns. | Present, or `--ignore` names another file. |
-
-The directory belongs to the tool, not to the document. It is never copied into the staging area and never ships, whatever the hold list says. The same holds for version-control metadata (`.git/`) and for the output root (`submit/`, or the directory `-o` names when it lies inside the project). `tex-tool submit init` writes a shipped template's files into the directory as a starting point, leaving existing files unchanged — see [Configuration templates](submit.md#configuration-templates).
+The file belongs to the tool, not to the document. It is never copied into the staging area and never ships, whatever the hold list says. The same holds for version-control metadata (`.git/`) and for the output root (`submit/`, or the directory `-o` or the file's `output` names when it lies inside the project). `tex-tool submit init` writes a shipped template into the project as its `tex_tool.toml`, a starting point that leaves an existing file unchanged — see [Configuration templates](submit.md#configuration-templates).
 
 ## What is not a project file
 
@@ -86,7 +80,7 @@ Three kinds of content are outside the rule altogether — neither listed nor ho
 
 - **Build artifacts other than PDFs** — auxiliary files, logs, outlines, of any file stem (`.aux`, `.log`, `.out`, `.blg`, `.fls`, `.fdb_latexmk`, `.toc`, `.lof`, `.lot`, `.spl`, `.nav`, `.snm`, `.vrb`).
 - **The main file's own build artifacts**, its `<stem>.pdf` included: the project's compiled PDF is the user's build, not document content. The PDF `--keep-pdf` leaves in the output directory is a different file — one `submit` compiled from the flattened deliverable itself ([verification](submit.md#verification)).
-- **Tool state** — the configuration directory, `.git/`, the output root.
+- **Tool state** — the configuration file `tex_tool.toml`, `.git/`, the output root.
 
 ## What the run reports
 
@@ -133,10 +127,11 @@ paper/
 └── to_submit/          2023/, 2024/ — earlier submission copies
 ```
 
-The author wants the ORCID icon in the deliverable and nothing else beyond the document's own content, so `paper/.tex-tool/hold.txt` holds one line:
+The author wants the ORCID icon in the deliverable and nothing else beyond the document's own content, so `paper/tex_tool.toml` holds one list:
 
-```text
-orcid-ID.png
+```toml
+[submit]
+hold = ["orcid-ID.png"]
 ```
 
 `tex-tool submit run paper --flatten-figures` then decides:
@@ -152,4 +147,4 @@ orcid-ID.png
 | `aasjournal.bst`, `refs.bib`, `Makefile` | no | nothing names them |
 | `online_figures/`, `to_submit/` | no | no figure command resolves to them |
 
-The run reports `Files kept: 6 — 2 figure(s), class aastex701.cls, bbl main.bbl, held orcid-ID.png` and lists the files that stayed behind. To keep the bibliography style as well, `aasjournal.bst` joins `hold.txt`. To leave a file out that auto-discovery would keep, `ignore.txt` names it — an ignored file the document does need then fails the verification compile.
+The run reports `Files kept: 6 — 2 figure(s), class aastex701.cls, bbl main.bbl, held orcid-ID.png` and lists the files that stayed behind. To keep the bibliography style as well, `aasjournal.bst` joins the `hold` array. To leave a file out that auto-discovery would keep, the `ignore` array names it — an ignored file the document does need then fails the verification compile.

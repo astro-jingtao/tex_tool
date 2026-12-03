@@ -1,3 +1,0 @@
-# AASTeX: files the class loads at run time, which no command of the document names.
-# The ORCID icon beside authors carrying an ORCID key — the class probes for it with \IfFileExists.
-orcid-ID.png

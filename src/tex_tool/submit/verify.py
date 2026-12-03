@@ -1,16 +1,16 @@
 """Compile a LaTeX tree and compare PDFs by extracted text.
 
-The compile method comes, by descending priority, from an explicit
-``--compile-method`` file, the project's ``.tex-tool/compile-method.txt``
-(both: one command per line), the project's VSCode
+The compile method comes, by descending priority, from the method the user
+wrote — a ``--compile-method`` file, else ``compile_method`` in the project's
+``tex_tool.toml`` (both: one command per line) — the project's VSCode
 LaTeX Workshop configuration (limited support: the first recipe — or the
 one named by ``latex-workshop.latex.recipe.default`` — translated tool by
 tool, with the placeholders ``%DOC%``/``%DOCFILE%``/``%DIR%``/``%OUTDIR%``
 substituted), or the default: pdflatex run twice. A VSCode configuration
 the translator cannot handle falls back to the default; problems in a
-compile-method file are errors. Bibliography steps (bibtex/biber) are skipped
-on trees without a ``.bib`` — every tree in the comparison ships the
-``.bbl`` instead.
+compile method the user wrote are errors. Bibliography steps (bibtex/biber)
+are skipped on trees without a ``.bib`` — every tree in the comparison ships
+the ``.bbl`` instead.
 
 The comparison is text-level: both PDFs go through ``pdftotext`` and the
 word-token sequences must match. A byte/pixel comparison of two separately
@@ -18,6 +18,7 @@ compiled PDFs is dominated by timestamps and font embedding noise; the
 word stream is the content the flatten + clean pipeline must preserve.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 import difflib
 import json
@@ -27,8 +28,6 @@ import shlex
 import subprocess
 import tempfile
 from typing import Optional
-
-from tex_tool.submit.config import COMPILE_METHOD_FILENAME, CONFIG_DIRNAME
 
 _PLACEHOLDER = re.compile(r"%([A-Z_]+)%")
 
@@ -132,20 +131,18 @@ def resolve_compile_recipe(project_dir: Path) -> tuple[tuple[CompileStep, ...], 
     return DEFAULT_STEPS, DEFAULT_METHOD
 
 
-def parse_compile_method_file(path: Path) -> tuple[CompileStep, ...]:
-    """Parse a compile-method file: one command per line.
+def parse_compile_method(commands: Sequence[str], source: str) -> tuple[CompileStep, ...]:
+    """Parse a compile method given as command lines: one command per line.
 
     Each nonblank, noncomment line is split shell-style into command and
     arguments; the placeholders of the VSCode translation apply
     (``%DIR%``/``%OUTDIR%`` become ``.``, ``%DOC%``/``%DOCFILE%`` bind to
-    the stem at run time). Every problem — missing file, no commands, an
-    unknown placeholder — is an error: a compile-method file is user
-    intent and never silently degrades to the default method.
+    the stem at run time). Every problem — no commands, an unknown
+    placeholder — is an error naming *source* and the line: a compile method
+    the user wrote is intent and never silently degrades to the default.
     """
-    if not path.is_file():
-        raise ValueError(f"compile-method file not found: {path}")
     steps = []
-    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+    for number, line in enumerate(commands, start=1):
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
@@ -153,34 +150,37 @@ def parse_compile_method_file(path: Path) -> tuple[CompileStep, ...]:
         args = _substitute_args(parts[1:])
         if args is None:
             raise ValueError(
-                f"compile-method file {path}, line {number}: unsupported placeholder "
+                f"{source}, line {number}: unsupported placeholder "
                 f"in {stripped!r} (supported: %DOC% %DOCFILE% %DIR% %OUTDIR%)"
             )
         steps.append(CompileStep(parts[0], args))
     if not steps:
-        raise ValueError(f"compile-method file {path} contains no commands")
+        raise ValueError(f"{source} contains no commands")
     return tuple(steps)
 
 
+def parse_compile_method_file(path: Path) -> tuple[CompileStep, ...]:
+    """Parse the compile-method file *path*: one command per line."""
+    if not path.is_file():
+        raise ValueError(f"compile-method file not found: {path}")
+    return parse_compile_method(
+        path.read_text(encoding="utf-8").splitlines(), f"compile-method file {path}"
+    )
+
+
 def resolve_compile_method(
-    project_dir: Path, method_file: Optional[Path] = None
+    project_dir: Path, configured: Optional[tuple[tuple[CompileStep, ...], str]] = None
 ) -> tuple[tuple[CompileStep, ...], str]:
     """The verification compile method and its description, by descending priority.
 
-    A *method_file* — the one ``--compile-method`` names, else
-    ``.tex-tool/compile-method.txt`` when the project carries one, both
-    located by the caller — wins over the project's VSCode settings, which
-    in turn win over the default. The description names the source.
+    *configured* is the method the user wrote — its steps with the label
+    naming where they came from, parsed by the entry layer — and wins over
+    the project's VSCode settings, which in turn win over the default. The
+    description names the source.
     """
-    if method_file is None:
+    if configured is None:
         return resolve_compile_recipe(project_dir)
-    configured = project_dir / CONFIG_DIRNAME / COMPILE_METHOD_FILENAME
-    label = (
-        f"{CONFIG_DIRNAME}/{COMPILE_METHOD_FILENAME}"
-        if method_file.resolve() == configured
-        else f"--compile-method {method_file.name}"
-    )
-    steps = parse_compile_method_file(method_file)
+    steps, label = configured
     return steps, f"{_describe(steps)} ({label})"
 
 

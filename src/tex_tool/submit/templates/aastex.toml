@@ -1,0 +1,6 @@
+# tex-tool submit configuration — a starting point for an AASTeX document.
+# Every key is optional; a flag given on the command line wins for its setting.
+[submit]
+# The ORCID icon beside authors carrying an ORCID key — the class probes for it
+# with \IfFileExists, so no command of the document names it.
+hold = ["orcid-ID.png"]

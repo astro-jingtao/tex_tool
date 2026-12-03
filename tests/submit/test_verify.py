@@ -10,6 +10,7 @@ from tex_tool.submit.verify import (
     CompileStep,
     compile_pdf,
     diff_texts,
+    parse_compile_method,
     parse_compile_method_file,
     pdf_text,
     resolve_compile_method,
@@ -153,7 +154,7 @@ class TestResolveCompileRecipe:
         assert resolve_compile_recipe(tmp_path)[0] == DEFAULT_STEPS
 
 
-class TestParseCompileMethodFile:
+class TestParseCompileMethod:
     def test_parses_commands_placeholders_and_comments(self, tmp_path: Path) -> None:
         method = tmp_path / "build.txt"
         method.write_text(
@@ -169,6 +170,14 @@ class TestParseCompileMethodFile:
         assert steps == (
             CompileStep("latexmk", ("-pdf", "-outdir=.", "%DOC%")),
             CompileStep("pdflatex", ("-interaction=nonstopmode", "-note=two words", "%DOC%.tex")),
+        )
+
+    def test_command_lines_come_from_a_file_or_from_the_configuration(self) -> None:
+        # the configuration file's compile_method is an array of the same lines
+        lines = ["latexmk -pdf %DOC%", "", "# a comment"]
+
+        assert parse_compile_method(lines, "tex_tool.toml [submit].compile_method") == (
+            CompileStep("latexmk", ("-pdf", "%DOC%")),
         )
 
     def test_missing_file_is_an_error(self, tmp_path: Path) -> None:
@@ -189,46 +198,38 @@ class TestParseCompileMethodFile:
         with pytest.raises(ValueError, match="contains no commands"):
             parse_compile_method_file(method)
 
+    def test_an_empty_array_is_an_error_naming_its_source(self) -> None:
+        with pytest.raises(
+            ValueError, match=r"^tex_tool\.toml \[submit\]\.compile_method contains no"
+        ):
+            parse_compile_method([], "tex_tool.toml [submit].compile_method")
+
 
 class TestResolveCompileMethod:
-    def write_configured_method(self, project: Path, text: str) -> Path:
-        config = project / ".tex-tool"
-        config.mkdir(exist_ok=True)
-        path = config / "compile-method.txt"
-        path.write_text(text, encoding="utf-8")
-        return path
-
-    def test_explicit_file_beats_config_directory_and_vscode(self, tmp_path: Path) -> None:
+    def test_the_written_method_beats_the_vscode_recipe(self, tmp_path: Path) -> None:
         write_settings(tmp_path, LATEXMK_SETTINGS)
-        self.write_configured_method(tmp_path, "lualatex %DOC%.tex\n")
-        method = tmp_path / "mine.txt"
-        method.write_text("xelatex %DOC%.tex\n", encoding="utf-8")
+        written = ((CompileStep("xelatex", ("%DOC%.tex",)),), "--compile-method mine.txt")
 
-        steps, description = resolve_compile_method(tmp_path, method)
+        steps, description = resolve_compile_method(tmp_path, written)
 
         assert steps == (CompileStep("xelatex", ("%DOC%.tex",)),)
-        assert "--compile-method" in description
-        assert "mine.txt" in description
+        assert description == "xelatex %DOC%.tex (--compile-method mine.txt)"
 
-    def test_config_directory_file_beats_vscode(self, tmp_path: Path) -> None:
-        write_settings(tmp_path, LATEXMK_SETTINGS)
-        configured = self.write_configured_method(tmp_path, "xelatex %DOC%.tex\n")
-
-        steps, description = resolve_compile_method(tmp_path, configured)
-
-        assert steps == (CompileStep("xelatex", ("%DOC%.tex",)),)
-        assert "(.tex-tool/compile-method.txt)" in description
-
-    def test_without_any_file_the_vscode_recipe_applies(self, tmp_path: Path) -> None:
+    def test_without_a_written_method_the_vscode_recipe_applies(self, tmp_path: Path) -> None:
         write_settings(tmp_path, LATEXMK_SETTINGS)
 
         assert resolve_compile_method(tmp_path)[0][0].command == "latexmk"
 
-    def test_config_directory_file_problems_are_errors(self, tmp_path: Path) -> None:
-        configured = self.write_configured_method(tmp_path, "pdflatex %RELATIVE_DOC%\n")
+    def test_the_configuration_file_is_named_as_the_source(self, tmp_path: Path) -> None:
+        write_settings(tmp_path, LATEXMK_SETTINGS)
+        written = (
+            (CompileStep("lualatex", ("%DOC%.tex",)),),
+            "tex_tool.toml [submit].compile_method",
+        )
 
-        with pytest.raises(ValueError, match=r"line 1.*%RELATIVE_DOC%"):
-            resolve_compile_method(tmp_path, configured)
+        _, description = resolve_compile_method(tmp_path, written)
+
+        assert description == "lualatex %DOC%.tex (tex_tool.toml [submit].compile_method)"
 
 
 class TestCompilePdf:

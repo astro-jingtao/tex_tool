@@ -1,36 +1,108 @@
-"""The per-project configuration directory of ``tex-tool submit``.
+"""The per-project configuration file of ``tex-tool submit``.
 
-``.tex-tool/`` inside the project holds the run's configuration in files of fixed names, so a project carries its settings without command-line flags: ``compile-method.txt`` (the verification build), ``hold.txt`` and ``ignore.txt`` (the two file lists of the retention step). A flag naming a file (``--compile-method``, ``--hold``, ``--ignore``) replaces the directory's file of the same kind. The directory is tool state: it is never staged and never ships with a submission.
+``tex_tool.toml`` inside the project holds the command's configuration in one ``[submit]`` table, so a project carries its settings without command-line flags::
 
-Starting points for the list files ship with the package under ``templates/<name>/`` — one directory per document class template — and ``tex-tool submit init`` copies them into a project's configuration directory.
+    [submit]
+    main = "sample7.tex"  # the root file; detected when omitted
+    output = "submit/arxiv"  # a relative path anchors at the project root
+    compile_method = ["pdflatex -interaction=nonstopmode %DOC%.tex"]
+    hold = ["orcid-ID.png"]
+    ignore = ["*.bst"]
+
+Every key is optional. A flag given by hand wins for its own setting — ``--main``, ``-o``, ``--compile-method FILE``, ``--hold FILE``, ``--ignore FILE`` — and ``--config FILE`` replaces the whole file. The file belongs to the tool: it is never staged and never ships with a submission.
+
+Starting points ship with the package under ``templates/<name>.toml`` — one file per document class template — and ``tex-tool submit init`` copies one into a project as its ``tex_tool.toml``.
 """
 
 import argparse
+from dataclasses import dataclass
 from pathlib import Path
 import shutil
+import sys
 from typing import Optional
 
-CONFIG_DIRNAME = ".tex-tool"
-COMPILE_METHOD_FILENAME = "compile-method.txt"
-HOLD_FILENAME = "hold.txt"
-IGNORE_FILENAME = "ignore.txt"
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
+
+CONFIG_FILENAME = "tex_tool.toml"
+SUBMIT_TABLE = "submit"
 
 TEMPLATES_DIRNAME = "templates"
 COMMAND = "init"
-COMMAND_HELP = "Write a template's configuration files into the project's .tex-tool/ directory"
+COMMAND_HELP = "Write a template's configuration file into the project (tex_tool.toml)"
+
+_STRING_KEYS = frozenset({"main", "output"})
+_LIST_KEYS = frozenset({"compile_method", "hold", "ignore"})
 
 
-def resolve_config_file(project: Path, explicit: Optional[str], filename: str) -> Optional[Path]:
-    """The configuration file of kind *filename* to read, or None when there is none.
+@dataclass(frozen=True)
+class SubmitConfig:
+    """The ``[submit]`` table of the configuration file; None where the file sets nothing.
 
-    *explicit* is the path a command-line flag named; without one, the file of
-    that name inside the project's configuration directory applies when it
-    exists.
+    ``compile_method`` holds command lines and ``hold``/``ignore`` hold patterns,
+    both as written.
+    """
+
+    main: Optional[str] = None
+    output: Optional[str] = None
+    compile_method: Optional[tuple[str, ...]] = None
+    hold: Optional[tuple[str, ...]] = None
+    ignore: Optional[tuple[str, ...]] = None
+
+
+def discover_config(project: Path, explicit: Optional[str]) -> Optional[Path]:
+    """The configuration file to read, resolved; None when the project carries none.
+
+    *explicit* is the path ``--config`` named; without one, ``tex_tool.toml``
+    inside the project applies when it exists.
     """
     if explicit is not None:
-        return Path(explicit)
-    discovered = project / CONFIG_DIRNAME / filename
+        return Path(explicit).resolve()
+    discovered = project / CONFIG_FILENAME
     return discovered if discovered.is_file() else None
+
+
+def load_config(path: Optional[Path]) -> SubmitConfig:
+    """The configuration of the file *path*; every key unset when there is no file."""
+    if path is None:
+        return SubmitConfig()
+    if not path.is_file():
+        raise ValueError(f"configuration file not found: {path}")
+    return parse_config(path.read_text(encoding="utf-8"), path)
+
+
+def parse_config(text: str, source: Path) -> SubmitConfig:
+    """Parse the configuration file *text*; the table is described in the module docstring.
+
+    Every problem — invalid TOML, a table other than ``[submit]``, an unknown
+    key, a value of the wrong type — is an error naming *source* and the key.
+    """
+    try:
+        document = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        raise ValueError(f"{source}: invalid TOML: {error}") from error
+    foreign = sorted(set(document) - {SUBMIT_TABLE})
+    if foreign:
+        raise ValueError(
+            f"{source}: unknown table [{foreign[0]}]; the configuration lives in [{SUBMIT_TABLE}]"
+        )
+    table = document.get(SUBMIT_TABLE, {})
+    unknown = sorted(set(table) - _STRING_KEYS - _LIST_KEYS)
+    if unknown:
+        raise ValueError(f"{source}: unknown key {SUBMIT_TABLE}.{unknown[0]}")
+    values = {}
+    for key, value in table.items():
+        if key in _STRING_KEYS:
+            if not isinstance(value, str):
+                raise ValueError(
+                    f"{source}: {SUBMIT_TABLE}.{key} must be a string, not {type(value).__name__}"
+                )
+        elif not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+            raise ValueError(f"{source}: {SUBMIT_TABLE}.{key} must be an array of strings")
+        values[key] = tuple(value) if isinstance(value, list) else value
+    return SubmitConfig(**values)
 
 
 def templates_dir() -> Path:
@@ -45,37 +117,31 @@ def templates_dir() -> Path:
 
 def available_templates() -> list[str]:
     """Names of the shipped configuration templates, sorted."""
-    return sorted(path.name for path in templates_dir().iterdir() if path.is_dir())
+    return sorted(path.stem for path in templates_dir().glob("*.toml"))
 
 
-def template_files(template: str) -> list[Path]:
-    """The files of template *template*, by path relative to its directory, sorted."""
-    root = templates_dir() / template
-    if not root.is_dir():
+def template_path(template: str) -> Path:
+    """The shipped configuration file of template *template*."""
+    path = templates_dir() / f"{template}.toml"
+    if not path.is_file():
         raise ValueError(
             f"unknown template {template!r}; available: {', '.join(available_templates())}"
         )
-    return sorted(path.relative_to(root) for path in root.rglob("*") if path.is_file())
+    return path
 
 
-def init_config(project: Path, template: str) -> list[tuple[Path, bool]]:
-    """Copy the files of *template* into the project's configuration directory.
+def init_config(project: Path, template: str) -> tuple[Path, bool]:
+    """Copy the configuration template *template* into the project as its ``tex_tool.toml``.
 
-    Returns each destination path with whether it was written. A file already
-    in place is left unchanged — the template is a starting point, never a
-    replacement for what the project carries.
+    Returns the target path with whether it was written. A file already in
+    place is left unchanged — the template is a starting point, never a
+    replacement for the configuration the project carries.
     """
-    config = project / CONFIG_DIRNAME
-    config.mkdir(exist_ok=True)
-    result = []
-    for rel in template_files(template):
-        target = config / rel
-        written = not target.exists()
-        if written:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(templates_dir() / template / rel, target)
-        result.append((target, written))
-    return result
+    target = project / CONFIG_FILENAME
+    written = not target.exists()
+    if written:
+        shutil.copy2(template_path(template), target)
+    return target, written
 
 
 def add_subparser(subparsers: argparse._SubParsersAction) -> None:
@@ -92,7 +158,7 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> None:
         "-t",
         "--template",
         metavar="NAME",
-        help="configuration template to write into .tex-tool/ (see --list for the names)",
+        help="configuration template to write as tex_tool.toml (see --list for the names)",
     )
     choice.add_argument(
         "--list",
@@ -103,17 +169,16 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> None:
 
 
 def run(args: argparse.Namespace) -> None:
-    """Handle ``submit init``: write a template's files, or list the templates."""
+    """Handle ``submit init``: write a template's file, or list the templates."""
     root = templates_dir()
     if args.list:
         print(f"Template directory: {root}")
         for name in available_templates():
-            files = ", ".join(path.as_posix() for path in template_files(name))
-            print(f"  {name}: {files}")
+            print(f"  {name}")
         return
     project = Path(args.project_dir).resolve()
     if not project.is_dir():
         raise ValueError(f"project directory not found: {args.project_dir}")
-    for path, written in init_config(project, args.template):
-        print(f"Wrote {path}" if written else f"Exists, left unchanged: {path}")
+    path, written = init_config(project, args.template)
+    print(f"Wrote {path}" if written else f"Exists, left unchanged: {path}")
     print(f"Template directory: {root}")

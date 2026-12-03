@@ -6,11 +6,13 @@ Notable changes, newest first.
 
 ### Added
 
-- `tex-tool submit init [PROJECT_DIR] --template NAME`: copy a shipped configuration template into the project's `.tex-tool/` directory; a file already there is left unchanged and reported. `tex-tool submit init --list` prints the template directory and the templates. One template ships, `aastex`: a `hold.txt` holding `orcid-ID.png`, the ORCID icon the class loads conditionally.
+- `tex-tool submit init [PROJECT_DIR] --template NAME`: copy a shipped configuration template into the project as its `tex_tool.toml`; a file already there is left unchanged and reported. `tex-tool submit init --list` prints the template directory and the templates. One template ships, `aastex`: a `[submit]` table whose `hold` keeps `orcid-ID.png`, the ORCID icon the class loads conditionally.
+- `submit run --config FILE`: read the run's configuration from another file instead of the project's `tex_tool.toml`.
 
 ### Changed
 
 - `tex-tool submit` is a command group: the pipeline runs as `tex-tool submit run PROJECT_DIR` (previously `tex-tool submit PROJECT_DIR`), and the template command lives under it as `tex-tool submit init` (previously the top-level `tex-tool init`) — starting the configuration is a sub-behavior of `submit`.
+- The per-project configuration moves from the `.tex-tool/` directory (`compile-method.txt`, `hold.txt`, `ignore.txt`) into one TOML file, `tex_tool.toml` at the project root, with a single `[submit]` table: `compile_method` (an array of command lines), `hold` and `ignore` (arrays of patterns) — and two settings that had no file before, `main` (the root file) and `output` (the output directory; a relative path anchors at the project root). A flag given by hand still wins for its own setting (`--compile-method`, `--hold`, `--ignore` replace the file's list of that kind; `--main` and `-o` replace `main` and `output`). The configuration is validated at the start of the run — invalid TOML, an unknown key or table, a wrong type, a broken compile method are errors before anything is written, even under `--no-verify`. The configuration file never enters the staging area. The precedence table of every setting is in the repository's `docs/submit.md`.
 - `submit` auto-discovery covers what the compile reads: the `.cls` of `\documentclass` and the `.sty` of every `\usepackage`/`\RequirePackage` name ship when the project holds the file, and each shipped class or package file is read in turn — the classes of its `\LoadClass`/`\LoadClassWithOptions`, its further packages, and the files of its `\input`/`\InputIfFileExists` ship as well, recursively. A TeX name resolves against the project root ignoring case; an ignored class or package file is not read, so what only it named stays behind with it. A `.bst` (read by bibtex, not by the compile) stays a hold-list file. The `Files kept` report line names `package` and `input` sources.
 
 ## 2026-11-27

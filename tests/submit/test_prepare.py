@@ -1,5 +1,6 @@
 """Tests for the submit pipeline with the external CLIs faked."""
 
+import json
 from pathlib import Path
 import shutil
 import subprocess as real_subprocess
@@ -7,7 +8,7 @@ import subprocess as real_subprocess
 import pytest
 
 from tex_tool.cli import main
-from tex_tool.submit.config import init_config
+from tex_tool.submit.config import CONFIG_FILENAME, init_config
 from tex_tool.submit.figs import IMAGE_SUFFIXES
 from tex_tool.submit.prepare import SubmitOptions, find_main_tex, prepare_submission
 from tex_tool.submit.verify import BUILD_ARTIFACT_SUFFIXES, DEFAULT_STEPS
@@ -69,12 +70,11 @@ def files(tree: Path) -> list[str]:
     return sorted(path.relative_to(tree).as_posix() for path in tree.rglob("*") if path.is_file())
 
 
-def write_list(project: Path, name: str, *patterns: str) -> Path:
-    """A list file inside the project's configuration directory."""
-    config = project / ".tex-tool"
-    config.mkdir(exist_ok=True)
-    path = config / name
-    path.write_text("\n".join(patterns) + "\n", encoding="utf-8")
+def write_config(project: Path, **table: object) -> Path:
+    """The project's ``tex_tool.toml`` with a ``[submit]`` table holding *table*."""
+    lines = [f"{key} = {json.dumps(value)}" for key, value in table.items()]
+    path = project / CONFIG_FILENAME
+    path.write_text("[submit]\n" + "\n".join(lines) + "\n", encoding="utf-8")
     return path
 
 
@@ -329,7 +329,7 @@ class TestRetention:
         # classes load root files conditionally (AASTeX's orcid-ID.png): the
         # document never names the file, so only the hold list keeps it
         project = make_project(tmp_path, lineno=False)
-        write_list(project, "hold.txt", "orcid-ID.png")
+        write_config(project, hold=["orcid-ID.png"])
         out = tmp_path / "o"
 
         run_submit(project, out, verify=False)
@@ -395,14 +395,7 @@ class TestRetention:
         for rel in ("stale/a.txt", "stale/b.log", "old/x.pdf"):
             (project / rel).parent.mkdir(parents=True, exist_ok=True)
             (project / rel).write_bytes(b"x")
-        write_list(
-            project,
-            "hold.txt",
-            "# build recipe and stale notes",
-            "Makefile",
-            "stale/*.txt",
-            "re:^old/",
-        )
+        write_config(project, hold=["Makefile", "stale/*.txt", "re:^old/"])
         out = tmp_path / "o"
 
         run_submit(project, out, verify=False)
@@ -422,7 +415,7 @@ class TestRetention:
         self, tmp_path: Path, fake_externals: FakeExternals, capsys: pytest.CaptureFixture
     ) -> None:
         project = make_project(tmp_path, lineno=False)
-        write_list(project, "ignore.txt", "aastex701.cls", "re:^figs/")
+        write_config(project, ignore=["aastex701.cls", "re:^figs/"])
         out = tmp_path / "o"
 
         run_submit(project, out, verify=False)
@@ -434,8 +427,7 @@ class TestRetention:
 
     def test_ignore_ranks_above_hold(self, tmp_path: Path, fake_externals: FakeExternals) -> None:
         project = make_project(tmp_path, lineno=False)
-        write_list(project, "hold.txt", "Makefile")
-        write_list(project, "ignore.txt", "Makefile")
+        write_config(project, hold=["Makefile"], ignore=["Makefile"])
         out = tmp_path / "o"
 
         run_submit(project, out, verify=False)
@@ -446,7 +438,7 @@ class TestRetention:
         self, tmp_path: Path, fake_externals: FakeExternals
     ) -> None:
         project = make_project(tmp_path, lineno=False)
-        write_list(project, "ignore.txt", "main.tex")
+        write_config(project, ignore=["main.tex"])
 
         with pytest.raises(ValueError, match=r"removes main\.tex, which the submission needs"):
             run_submit(project, tmp_path / "o", verify=False)
@@ -457,7 +449,7 @@ class TestRetention:
         self, tmp_path: Path, fake_externals: FakeExternals
     ) -> None:
         project = make_project(tmp_path, lineno=False)
-        write_list(project, "ignore.txt", "*.bbl")
+        write_config(project, ignore=["*.bbl"])
 
         with pytest.raises(ValueError, match=r"removes main\.bbl, which the submission needs"):
             run_submit(project, tmp_path / "o", verify=False)
@@ -470,7 +462,7 @@ class TestRetention:
         project = make_project(tmp_path, lineno=False)
         (project / "branding").mkdir()
         (project / "branding" / "logo.png").write_bytes(b"PNG")
-        write_list(project, "hold.txt", "branding/logo.png")
+        write_config(project, hold=["branding/logo.png"])
         out = tmp_path / "o"
 
         run_submit(project, out, flatten_figures=True, verify=False)
@@ -493,7 +485,7 @@ class TestRetention:
         run_submit(project, out, verify=False)  # a present .bbl always ships
         assert "main.bbl" in files(out)
 
-        write_list(project, "ignore.txt", "*.bbl")
+        write_config(project, ignore=["*.bbl"])
         run_submit(project, out, verify=False)
         assert "main.bbl" not in files(out)
 
@@ -501,7 +493,7 @@ class TestRetention:
         self, tmp_path: Path, fake_externals: FakeExternals
     ) -> None:
         project = make_project(tmp_path, lineno=False)
-        write_list(project, "hold.txt", "Makefile")
+        write_config(project, hold=["Makefile"])
         explicit = tmp_path / "extra.txt"
         explicit.write_text("orcid-ID.png\n", encoding="utf-8")
         out = tmp_path / "o"
@@ -511,19 +503,20 @@ class TestRetention:
         assert "orcid-ID.png" in files(out)
         assert "Makefile" not in files(out)
 
-    def test_config_directory_and_git_metadata_never_ship(
+    def test_configuration_file_and_git_metadata_never_ship(
         self, tmp_path: Path, fake_externals: FakeExternals
     ) -> None:
         project = make_project(tmp_path, lineno=False)
         (project / ".git").mkdir()
         (project / ".git" / "config").write_text("[core]\n", encoding="utf-8")
-        write_list(project, "hold.txt", "*")  # hold everything
+        write_config(project, hold=["*"])  # hold everything
         out = tmp_path / "o"
 
         run_submit(project, out, verify=False)
 
         shipped = files(out)
-        assert not [rel for rel in shipped if rel.startswith((".git/", ".tex-tool/"))]
+        assert not [rel for rel in shipped if rel.startswith(".git/")]
+        assert CONFIG_FILENAME not in shipped
         assert "refs.bib" in shipped
         assert "orcid-ID.png" in shipped
         assert "sec/intro.tex" in shipped  # unconditional: an inlined file ships again
@@ -532,8 +525,7 @@ class TestRetention:
         self, tmp_path: Path, fake_externals: FakeExternals, capsys: pytest.CaptureFixture
     ) -> None:
         project = make_project(tmp_path, lineno=False)
-        write_list(project, "hold.txt", "orcid_id.png")  # a typo: no such file
-        write_list(project, "ignore.txt", "absent.cls")
+        write_config(project, hold=["orcid_id.png"], ignore=["absent.cls"])  # a typo: no such file
         out = tmp_path / "o"
 
         run_submit(project, out, verify=False)
@@ -552,9 +544,134 @@ class TestRetention:
 
     def test_invalid_regex_is_an_error(self, tmp_path: Path, fake_externals: FakeExternals) -> None:
         project = make_project(tmp_path, lineno=False)
-        write_list(project, "ignore.txt", "re:([")
+        write_config(project, ignore=["re:(["])
 
-        with pytest.raises(ValueError, match=r"ignore\.txt, line 1: invalid regular expression"):
+        with pytest.raises(
+            ValueError,
+            match=r"tex_tool\.toml \[submit\]\.ignore, line 1: invalid regular expression",
+        ):
+            run_submit(project, tmp_path / "o", verify=False)
+
+    def test_empty_compile_method_in_the_configuration_is_an_error(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        write_config(project, compile_method=[])
+
+        with pytest.raises(
+            ValueError, match=r"tex_tool\.toml \[submit\]\.compile_method contains no"
+        ):
+            run_submit(project, tmp_path / "o")
+
+
+class TestConfigurationFile:
+    """What the project's ``tex_tool.toml`` sets, and what a flag given by hand wins."""
+
+    def test_main_names_the_root_among_candidates(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        (project / "other_root.tex").write_text("\\documentclass{article}\n", encoding="utf-8")
+        write_config(project, main="main.tex")
+        out = tmp_path / "o"
+
+        run_submit(project, out, verify=False)
+
+        assert "Intro content." in (out / "main.tex").read_text(encoding="utf-8")
+
+    def test_main_flag_beats_the_configuration(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        (project / "other_root.tex").write_text("\\documentclass{article}\n", encoding="utf-8")
+        write_config(project, main="absent.tex")
+        out = tmp_path / "o"
+
+        run_submit(project, out, main_tex="main.tex", verify=False)
+
+        assert "Intro content." in (out / "main.tex").read_text(encoding="utf-8")
+
+    def test_output_anchors_at_the_project_root(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        # a relative output in the file is relative to where the file lives
+        project = make_project(tmp_path, lineno=False)
+        write_config(project, output="deliverable/copy")
+
+        prepare_submission(str(project), SubmitOptions(verify=False))
+
+        assert files(project / "deliverable" / "copy") == [
+            ".gitignore",
+            "aastex701.cls",
+            "figs/fig1.pdf",
+            "main.bbl",
+            "main.tex",
+        ]
+        assert not (project / "submit").exists()
+
+    def test_output_flag_beats_the_configuration(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        write_config(project, output="deliverable")
+        out = tmp_path / "o"
+
+        run_submit(project, out, verify=False)
+
+        assert (out / "main.tex").is_file()
+        assert not (project / "deliverable").exists()
+
+    def test_output_equal_to_the_project_is_refused_by_the_configuration(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        write_config(project, output=".")
+
+        with pytest.raises(ValueError, match="must not be the project"):
+            prepare_submission(str(project), SubmitOptions(verify=False))
+
+    def test_config_flag_replaces_the_discovered_file(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        write_config(project, hold=["Makefile"])
+        other = tmp_path / "arxiv.toml"
+        other.write_text('[submit]\nhold = ["orcid-ID.png"]\n', encoding="utf-8")
+        out = tmp_path / "o"
+
+        run_submit(project, out, config=str(other), verify=False)
+
+        assert "orcid-ID.png" in files(out)
+        assert "Makefile" not in files(out)
+
+    def test_config_file_given_by_hand_must_exist(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+
+        with pytest.raises(ValueError, match="configuration file not found"):
+            run_submit(project, tmp_path / "o", config="absent.toml", verify=False)
+
+    def test_config_file_named_by_hand_inside_the_project_never_ships(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        other = project / "arxiv.toml"
+        other.write_text('[submit]\nhold = ["*"]\n', encoding="utf-8")
+        out = tmp_path / "o"
+
+        run_submit(project, out, config=str(other), verify=False)
+
+        assert "arxiv.toml" not in files(out)
+        assert "Makefile" in files(out)
+
+    def test_unknown_key_is_an_error_naming_the_file_and_the_key(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        write_config(project, hodl=["Makefile"])
+
+        with pytest.raises(ValueError, match=r"tex_tool\.toml: unknown key submit\.hodl"):
             run_submit(project, tmp_path / "o", verify=False)
 
 
@@ -762,11 +879,8 @@ class TestVerify:
         )
         method = tmp_path / "mine.txt"
         method.write_text("xelatex %DOC%.tex\n", encoding="utf-8")
-        # a configured file loses against the explicit flag, the .vscode recipe too
-        (project / ".tex-tool").mkdir()
-        (project / ".tex-tool" / "compile-method.txt").write_text(
-            "lualatex %DOC%.tex\n", encoding="utf-8"
-        )
+        # the configuration file's method loses against the explicit flag, the .vscode recipe too
+        write_config(project, compile_method=["lualatex %DOC%.tex"])
         seen_steps = []
         monkeypatch.setattr(
             "tex_tool.submit.prepare.compile_and_extract",
@@ -780,14 +894,14 @@ class TestVerify:
         assert seen_steps[0][0].command == "xelatex"
         assert "(--compile-method mine.txt)" in capsys.readouterr().out
 
-    def test_compile_method_in_config_directory_is_used(
+    def test_compile_method_in_the_configuration_file_is_used(
         self,
         tmp_path: Path,
         fake_externals: FakeExternals,
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture,
     ) -> None:
-        # .tex-tool/compile-method.txt outranks the .vscode recipe and never ships
+        # compile_method in tex_tool.toml outranks the .vscode recipe; the file never ships
         project = make_project(tmp_path, lineno=False)
         (project / ".vscode").mkdir()
         (project / ".vscode" / "settings.json").write_text(
@@ -796,10 +910,7 @@ class TestVerify:
             '"latex-workshop.latex.recipes": [{"name": "r", "tools": ["mk"]}]}',
             encoding="utf-8",
         )
-        (project / ".tex-tool").mkdir()
-        (project / ".tex-tool" / "compile-method.txt").write_text(
-            "xelatex %DOC%.tex\n", encoding="utf-8"
-        )
+        write_config(project, compile_method=["xelatex %DOC%.tex"])
         seen_steps = []
         monkeypatch.setattr(
             "tex_tool.submit.prepare.compile_and_extract",
@@ -812,7 +923,7 @@ class TestVerify:
 
         assert len(seen_steps) == 2
         assert seen_steps[0][0].command == "xelatex"
-        assert "(.tex-tool/compile-method.txt)" in capsys.readouterr().out
+        assert "(tex_tool.toml [submit].compile_method)" in capsys.readouterr().out
         assert files(out) == ["aastex701.cls", "figs/fig1.pdf", "main.bbl", "main.tex"]
 
     def test_compile_method_file_missing_fails(
@@ -917,6 +1028,8 @@ class TestSubmitCli:
     ) -> None:
         project = make_project(tmp_path, lineno=False)
         out = tmp_path / "o"
+        method = tmp_path / "m.txt"
+        method.write_text("pdflatex %DOC%.tex\n", encoding="utf-8")
 
         main(
             [
@@ -927,11 +1040,33 @@ class TestSubmitCli:
                 str(out),
                 "--no-verify",
                 "--compile-method",
-                "m.txt",
+                str(method),
             ]
         )
 
         assert (out / "main.tex").is_file()
+
+    def test_a_broken_compile_method_is_an_error_even_without_a_compile(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        # the configuration is validated as a whole before anything is written
+        project = make_project(tmp_path, lineno=False)
+
+        with pytest.raises(SystemExit, match="compile-method file not found"):
+            main(
+                [
+                    "submit",
+                    "run",
+                    str(project),
+                    "-o",
+                    str(tmp_path / "o"),
+                    "--no-verify",
+                    "--compile-method",
+                    "absent.txt",
+                ]
+            )
+
+        assert not (tmp_path / "o").exists()
 
     def test_cli_accepts_keep_pdf_flag(
         self, tmp_path: Path, fake_externals: FakeExternals, monkeypatch: pytest.MonkeyPatch
@@ -1010,8 +1145,9 @@ class TestSubmitLive:
             "held through the config directory\n", encoding="utf-8"
         )
         (project / "README.txt").write_text("no figure command names this file\n", encoding="utf-8")
-        (project / ".tex-tool").mkdir()
-        (project / ".tex-tool" / "hold.txt").write_text("data/keep-me.txt\n", encoding="utf-8")
+        (project / "tex_tool.toml").write_text(
+            '[submit]\nhold = ["data/keep-me.txt"]\n', encoding="utf-8"
+        )
         (project / "refs.bib").write_text(
             "@article{doe2020,\n author = {Doe, J.},\n title = {Probe},\n year = {2020},\n}\n",
             encoding="utf-8",
