@@ -242,15 +242,6 @@ def _final_checks(out_dir: Path, main_name: str) -> None:
         print(f"WARNING: {bib.relative_to(out_dir)} still present (arXiv builds from the .bbl)")
 
 
-def _strip_linenos_in_tree(root: Path) -> None:
-    """Apply the arXiv line-number strip to every .tex of the reference copy."""
-    for tex in root.rglob("*.tex"):
-        text, encoding = _read_tex(tex)
-        stripped, _ = linenumbers.strip_linenos(text)
-        if stripped != text:
-            tex.write_text(stripped, encoding=encoding)
-
-
 def _verify(
     project: Path,
     stage: Path,
