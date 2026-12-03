@@ -7,6 +7,7 @@ import subprocess as real_subprocess
 import pytest
 
 from tex_tool.cli import main
+from tex_tool.submit.config import init_config
 from tex_tool.submit.figs import IMAGE_SUFFIXES
 from tex_tool.submit.prepare import SubmitOptions, find_main_tex, prepare_submission
 from tex_tool.submit.verify import BUILD_ARTIFACT_SUFFIXES, DEFAULT_STEPS
@@ -319,6 +320,18 @@ class TestRetention:
         # document never names the file, so only the hold list keeps it
         project = make_project(tmp_path, lineno=False)
         write_list(project, "hold.txt", "orcid-ID.png")
+        out = tmp_path / "o"
+
+        run_submit(project, out, verify=False)
+
+        assert (out / "orcid-ID.png").read_bytes() == b"PNG"
+
+    def test_the_aastex_template_hold_list_ships_the_orcid_icon(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        # tex-tool init writes the template; the next submit run uses it
+        project = make_project(tmp_path, lineno=False)
+        init_config(project, "aastex")
         out = tmp_path / "o"
 
         run_submit(project, out, verify=False)

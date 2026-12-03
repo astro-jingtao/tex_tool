@@ -28,6 +28,21 @@ tex-tool submit PROJECT_DIR [-o OUT] [--main FILE] [--target arxiv|aas]
 
 The pattern grammar and the retention rule are described in [File retention](submit-retention.md).
 
+### Configuration templates
+
+The package ships starting points for the list files, one directory per document class template, under `templates/` inside the installed `tex_tool/submit` package. `tex-tool init --list` prints that directory and the templates it holds:
+
+```text
+tex-tool init [PROJECT_DIR] --template NAME
+tex-tool init --list
+```
+
+| Template | Files | Content |
+| --- | --- | --- |
+| `aastex` | `hold.txt` | `orcid-ID.png` — the ORCID icon the AASTeX class loads for authors carrying an ORCID key; no command of the document names it |
+
+`tex-tool init` copies the template's files into the project's `.tex-tool/` directory (default: the current directory). A file already there is left unchanged and reported as such — the template is a starting point, never a replacement for the project's own lists; delete a file to have `init` write it again. The run prints the template directory, where the shipped files can be read. An unknown template name is an error listing the available ones.
+
 ## Pipeline
 
 Each step runs on a temp copy; the original tree is read-only to the pipeline.
@@ -104,4 +119,4 @@ External CLI failures (`arxiv_latex_cleaner`, `latexpand`) abort with the tool's
 
 ## Testing
 
-Tests live in `tests/` mirroring the package layout (`tests/submit/`, `tests/bib/`, ...); the submit modules are covered in `tests/submit/` with the external CLIs faked (`FakeExternals` in `test_prepare.py`, subprocess monkeypatching elsewhere). `test_retention.py` covers the retention decision — the pattern lists, the class and package scan, the plan, its application — and `test_config.py` the configuration directory lookup. The three ways a document carries its bibliography — `\bibliography` with a `.bbl`, an inline `thebibliography`, none — each run through the faked pipeline with verification. Live integration tests run the full pipeline with the real toolchain and self-skip when it is missing: one on a small `article` project with figures, a local package chain, a `.bbl` (the `\bibliography` state) and a hold list in `.tex-tool/`; one on the AASTeX v7 sample skeleton (`tests/submit/example/sample7.tex`: front matter and abstract, no bibliography; class rewritten to `aastex701`, the class file shipped beside it) through the default in-project output, once as is and once with an inline `thebibliography` added.
+Tests live in `tests/` mirroring the package layout (`tests/submit/`, `tests/bib/`, ...); the submit modules are covered in `tests/submit/` with the external CLIs faked (`FakeExternals` in `test_prepare.py`, subprocess monkeypatching elsewhere). `test_retention.py` covers the retention decision — the pattern lists, the class and package scan, the plan, its application — and `test_config.py` the configuration directory lookup and `init`. The three ways a document carries its bibliography — `\bibliography` with a `.bbl`, an inline `thebibliography`, none — each run through the faked pipeline with verification. Live integration tests run the full pipeline with the real toolchain and self-skip when it is missing: one on a small `article` project with figures, a local package chain, a `.bbl` (the `\bibliography` state) and a hold list in `.tex-tool/`; one on the AASTeX v7 sample skeleton (`tests/submit/example/sample7.tex`: front matter and abstract, no bibliography; class rewritten to `aastex701`, the class file shipped beside it) through the default in-project output, once as is and once with an inline `thebibliography` added.

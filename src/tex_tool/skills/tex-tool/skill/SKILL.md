@@ -7,7 +7,7 @@ description: Use the tex-tool CLI for TeX, BibTeX, and LTeX chores — merge or 
 
 ## Role
 
-Drive the installed `tex-tool` CLI — the `tex_tool` Python package — for TeX, BibTeX, and LTeX chores. One entry point, `tex-tool <group> <command> ...`: the groups `bib` and `dict`, plus the top-level `clean`, `abstract`, and `submit`. Only `bib add --scix` touches the network.
+Drive the installed `tex-tool` CLI — the `tex_tool` Python package — for TeX, BibTeX, and LTeX chores. One entry point, `tex-tool <group> <command> ...`: the groups `bib` and `dict`, plus the top-level `clean`, `abstract`, `submit`, and `init`. Only `bib add --scix` touches the network.
 
 Verify before first use in a session: `tex-tool --help` runs (the package is installed and importable). `tex-tool clean` and `tex-tool submit` additionally need the external `arxiv_latex_cleaner` CLI on PATH; `submit` also needs `latexpand`, and its verification step needs `pdflatex` plus `pdftotext`.
 
@@ -59,6 +59,10 @@ Builds a flattened, submission-ready copy of a whole LaTeX project. Every step r
 8. Unless `--no-verify`: three trees are compared by `pdftotext` word streams — the original project through its existing `<stem>.pdf` (a missing PDF is an error: compile the project first), the staged temp copy, and the flattened output (both compiled by `submit`). Original vs staged copy validates the compile method; staged copy vs output validates the processing. The compile method comes from `--compile-method FILE` when given, else the project's `.tex-tool/compile-method.txt` when present, else the project's `.vscode/settings.json` LaTeX Workshop recipe when translatable, else `pdflatex` twice (one shell-style command per line; `#` comments and blank lines skipped; placeholders `%DOC%` `%DOCFILE%` `%DIR%` `%OUTDIR%`; problems are errors naming the line). Compile artifacts are removed from the deliverable afterwards; `--keep-pdf` leaves `<stem>.pdf` — compiled from the flattened output — in the output directory, and under `--no-verify` compiles the output once for that purpose (`--no-verify` on its own compiles nothing and needs no project PDF).
 
 The root `.tex` is auto-detected (contains `\documentclass`, referenced by no other `.tex`); when several candidates exist the command names them and asks for `--main`. OUTPUT defaults to `<project>/submit/<timestamp>` inside the project and carries its own ignore-everything `.gitignore`; previous submit outputs, `.git/` and the `.tex-tool/` configuration directory never enter a submission copy. The final size is printed with a warning above the 50 MB arXiv source limit. The full behavior reference is `docs/submit.md` in the tex_tool repository, the file-selection rule `docs/submit-retention.md`.
+
+## init — configuration templates
+
+`tex-tool init [PROJECT_DIR] --template NAME` copies the files of a shipped configuration template into the project's `.tex-tool/` directory (default: the current directory); a file already there is left unchanged and reported. `tex-tool init --list` prints the template directory (inside the installed package) and the templates; an unknown name is an error listing them. One template ships: `aastex` — a `hold.txt` holding `orcid-ID.png`, the ORCID icon the AASTeX class loads for authors carrying an ORCID key. Run it before `submit` on an AASTeX project that has no `.tex-tool/hold.txt` yet; the shipped files are starting points to edit, not replacements for the project's own lists.
 
 ## dict — LTeX support files
 

@@ -12,6 +12,8 @@ class TestTree:
             ["bib", "search", "quasar"],
             ["clean", "main.tex"],
             ["submit", str(tmp_path)],
+            ["init", str(tmp_path), "--template", "aastex"],
+            ["init", "--list"],
             ["dict", "merge", "a.txt", "b.txt"],
             ["dict", "new-command", "-i", "nc.tex"],
             ["abstract", "main.tex"],

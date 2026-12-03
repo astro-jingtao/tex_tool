@@ -12,7 +12,7 @@ from tex_tool.abstract import extract
 from tex_tool.bib import autokey, dedupe, entry_ops, merge_bib
 from tex_tool.clean import comments
 from tex_tool.ltex import combine_dict, new_command_to_setting
-from tex_tool.submit import prepare
+from tex_tool.submit import config, prepare
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -38,6 +38,7 @@ def build_parser() -> argparse.ArgumentParser:
     comments.add_subparser(top)
     extract.add_subparser(top)
     prepare.add_subparser(top)
+    config.add_subparser(top)
     return parser
 
 

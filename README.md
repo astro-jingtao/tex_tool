@@ -151,13 +151,18 @@ Options:
 
 ### Submission preparation
 
-- Modules: `tex_tool.submit.prepare` (pipeline orchestration and CLI), `tex_tool.submit.config` (the project's configuration directory), `tex_tool.submit.retention` (which project files ship), `tex_tool.submit.linenumbers` (line-number policy checks), `tex_tool.submit.figs` (figure reference resolution and flattening), `tex_tool.submit.macros` (unused-macro detection and stripping), `tex_tool.submit.verify` (compile-method resolution and compile-and-compare verification)
-- CLI: `tex-tool submit`
+- Modules: `tex_tool.submit.prepare` (pipeline orchestration and CLI), `tex_tool.submit.config` (the project's configuration directory and the shipped configuration templates with `tex-tool init`), `tex_tool.submit.retention` (which project files ship), `tex_tool.submit.linenumbers` (line-number policy checks), `tex_tool.submit.figs` (figure reference resolution and flattening), `tex_tool.submit.macros` (unused-macro detection and stripping), `tex_tool.submit.verify` (compile-method resolution and compile-and-compare verification)
+- CLI: `tex-tool submit`, `tex-tool init`
 - Full behavior reference: [docs/submit.md](docs/submit.md); the file-selection rule: [docs/submit-retention.md](docs/submit-retention.md)
 
 Builds a flattened, submission-ready copy of a whole LaTeX project — every step runs on a temp copy:
 
 ```bash
+# start the project's .tex-tool/ from the AASTeX template (a hold.txt that keeps
+# the ORCID icon the class loads conditionally); files already there are left alone
+tex-tool init path/to/project --template aastex
+tex-tool init --list   # the template directory and the templates
+
 # arXiv-ready copy, verified, landing in <project>/submit/<timestamp>
 tex-tool submit path/to/project
 
@@ -172,6 +177,7 @@ tex-tool submit path/to/project --flatten-figures --strip-unused-macros
 tex-tool submit path/to/project --compile-method build.txt
 
 # keep the ORCID icon AASTeX loads conditionally: <project>/.tex-tool/hold.txt holds "orcid-ID.png"
+# (tex-tool init --template aastex writes exactly that file)
 tex-tool submit path/to/project --flatten-figures
 
 # leave <stem>.pdf, compiled from the flattened copy, in the output directory to look at
