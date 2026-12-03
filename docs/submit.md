@@ -52,6 +52,8 @@ With verification enabled (the default), the command reads one PDF and compiles 
 
 Original vs staged copy validates the *compile method* (a faithful copy that builds differently means the method fails to reproduce the project's own build — or the project's PDF is stale, which the failure message suggests checking). Staged copy vs output validates the *processing*. Each leg prints its own PASS line or fails with word counts and the first differing tokens. After verification the deliverable's build artifacts are removed.
 
+The comparison cannot see a defect the project's own build shares with the deliverable: it assumes the project's own build is the document meant to ship. A bibliography missing from the project is missing from every compared tree and passes — a biblatex document never run through biber has no `<stem>.bbl`, and pdflatex builds it with an empty bibliography and undefined-citation warnings, exit status 0. Step 2 refuses only a `\bibliography` document without its `.bbl`; the `.bbl` of a biblatex document ships when present and is not required.
+
 `--keep-pdf` keeps the one artifact worth looking at: `<stem>.pdf`, compiled from the flattened output, stays in the output directory — also when a leg fails, so the deliverable can be inspected. It is a build artifact, not part of the TeX source. The flag means the same without verification: `--no-verify --keep-pdf` compiles the flattened output once, with the resolved compile method and no comparison, and keeps that PDF; `--no-verify` on its own compiles nothing and needs neither the toolchain nor the project's own PDF.
 
 ### Compile method resolution
