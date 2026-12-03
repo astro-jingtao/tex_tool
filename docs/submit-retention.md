@@ -6,7 +6,7 @@ The deliverable of `tex-tool submit` holds exactly the project files that pass o
 ships = (auto-discovered OR held) AND NOT ignored
 ```
 
-A file **ships** when it belongs to the auto-discovered content or matches a pattern of the project's hold list, and matches no pattern of the ignore list. Every other project file stays behind. The original project is only read; the decision runs on the staging copy, after `arxiv_latex_cleaner` and `latexpand`, so it sees the single flattened main file.
+A file **ships** when it belongs to the auto-discovered content or matches a pattern of the project's hold list, and matches no pattern of the ignore list. Every other project file stays behind. The original project is only read; the decision runs on the staging copy, after `arxiv_latex_cleaner` and `latexpand`, so it sees the single flattened main file and reads the class and package files it names from the staging copy.
 
 ```mermaid
 flowchart TD
@@ -29,7 +29,7 @@ Auto-discovered content is what the document itself names. The rules read the fl
 | --- | --- | --- |
 | Main file | Always ships. | Output root, under its own name. |
 | Figures | Every image file (`.pdf`, `.png`, `.jpg`, `.jpeg`, `.eps`) that a figure command of the flattened file resolves to. The figure commands are `\includegraphics` (starred form included) and the AASTeX figure macros (`\plotone`, `\plottwo`, `\plotfiddle`, `\fig`, `\leftfig`, `\rightfig`, `\boxedfig`, `\rotatefig`). Resolution follows graphicx: each `\graphicspath` directory — the working directory always among them — is tried as a prefix in front of each file argument, and the resulting path must equal the image's path with or without its extension. Matching ignores case. | The image's own relative path; with `--flatten-figures`, the output root. |
-| Class file | The `.cls` file named by `\documentclass`, when the project root holds it. A class that TeX supplies itself has no file to ship; other `.cls` files at the root stay behind. | Output root. |
+| Class and package files | The `.cls` file `\documentclass` names and the `.sty` file of every name `\usepackage`/`\RequirePackage` lists, when the project holds the file. Each file found is read in turn and names more: the classes of `\LoadClass`/`\LoadClassWithOptions`, the packages of its `\usepackage`/`\RequirePackage`/`\RequirePackageWithOptions`, and the files its `\input`/`\InputIfFileExists` read (a name without extension reads `.tex`) — recursively, until nothing new turns up. A TeX name is a path relative to the project root, the compile's working directory, where TeX looks first; it resolves ignoring case. A name the project does not hold is one TeX supplies itself: nothing ships for it. The main file's own `\input`s are not followed — `latexpand` inlined them. | The file's own relative path. |
 | Bibliography | The `<stem>.bbl` beside the main file, whenever it exists (arXiv runs no bibtex). A document that uses `\bibliography` must have it — the command refuses to run otherwise. | Output root. |
 
 ## The hold and ignore lists
@@ -103,11 +103,11 @@ Note: hold pattern matches no project file: orcid_id.png
 
 ## What auto-discovery cannot see
 
-Auto-discovery reads the flattened main file; it does not run TeX. Three kinds of file are invisible to it and ship only through the hold list:
+Auto-discovery reads the flattened main file and the class and package files it names; it does not run TeX. Three kinds of file are invisible to it and ship only through the hold list:
 
-- **Files a class or package loads at run time.** AASTeX includes `orcid-ID.png` next to the author name when an author carries an ORCID key and the file exists; no figure command names it. Hold it.
-- **Local packages and styles.** A `.sty` named by `\usepackage`, a `.bst` named by `\bibliographystyle`, a class loaded from another class: none is auto-discovered.
-- **Files named by commands outside the figure family** — `\lstinputlisting`, `\includesvg`, a data file read by a package, or a figure passed through a macro argument (`\myfig{plot2}` where `\myfig` calls `\includegraphics`).
+- **Files a class or package loads conditionally.** AASTeX includes `orcid-ID.png` next to the author name when an author carries an ORCID key and the file exists; the class probes the file with `\IfFileExists`, no command of the document names it. Hold it.
+- **Files the main text names with commands outside the figure and package families** — `\lstinputlisting`, `\includesvg`, a data file read by a package, a figure passed through a macro argument (`\myfig{plot2}` where `\myfig` calls `\includegraphics`), a `.bst` named by `\bibliographystyle` (bibtex reads it, the compile does not; arXiv runs no bibtex and the `.bbl` already carries the formatted bibliography).
+- **Files reached through a macro** — `\InputIfFileExists{\jobname.rty}`, a file name built from parts. Only names written out in full are followed.
 
 With verification on, a file the document needs and the deliverable lacks surfaces as a compile failure of the flattened output. With `--no-verify`, the deliverable ships without that proof.
 

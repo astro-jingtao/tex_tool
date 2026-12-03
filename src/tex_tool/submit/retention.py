@@ -7,10 +7,16 @@ A project file ships when a source keeps it and no list removes it::
 Auto-discovered content is what the document itself names, read from the
 flattened main file after ``latexpand``: the main ``.tex``; the image files
 a figure command resolves to (``FigureReferences`` — graphicx resolution
-semantics); the ``.cls`` file named by ``\\documentclass`` when the project
-root holds it; the ``<stem>.bbl`` beside the main file when it exists (arXiv
-runs no bibtex — a document using ``\\bibliography`` must have one, and the
-pipeline refuses to run without it).
+semantics); the class and package files the document names — the ``.cls``
+of ``\\documentclass``, the ``.sty`` of every ``\\usepackage``/
+``\\RequirePackage`` — and, recursively, what a found class or package file
+names itself: the classes of ``\\LoadClass``/``\\LoadClassWithOptions``,
+further packages, and the files its ``\\input``/``\\InputIfFileExists``
+read; the ``<stem>.bbl`` beside the main file when it exists (arXiv runs
+no bibtex — a document using ``\\bibliography`` must have one, and the
+pipeline refuses to run without it). A TeX name resolves against the
+project root — the compile's working directory — ignoring case; a name
+the project does not hold is one TeX supplies, with nothing to ship.
 
 The hold and ignore lists are the user's, their patterns matched against
 project-relative paths. Hold keeps a file unconditionally — one no text scan
@@ -19,13 +25,13 @@ unconditionally. Ignore ranks above hold, and both rank above
 auto-discovery, with one limit: ignore cannot remove the main file or the
 ``.bbl`` a ``\\bibliography`` document needs.
 
-A file outside these sources — a local ``.sty``, a file named by a command
-outside the figure family — ships only through the hold list. With
-verification on, a missing file surfaces as a compile failure of the
+A file outside these sources — a ``.bst``, a file the main text names with
+a command outside the figure family — ships only through the hold list.
+With verification on, a missing file surfaces as a compile failure of the
 flattened output; with ``--no-verify`` it ships silently missing.
 """
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from fnmatch import translate
 from pathlib import Path
@@ -37,15 +43,24 @@ from typing import Optional
 from tex_tool.submit.figs import IMAGE_SUFFIXES, FigureReferences
 from tex_tool.submit.verify import BUILD_ARTIFACT_SUFFIXES
 
-_DOCUMENTCLASS = re.compile(r"\\documentclass(?:\[[^\]]*\])?\s*\{([^}]+)\}")
 _REGEX_PREFIX = "re:"
 NON_PDF_ARTIFACT_SUFFIXES = frozenset(BUILD_ARTIFACT_SUFFIXES) - {".pdf"}
 
 MAIN = "main"
 FIGURE = "figure"
 CLASS = "class"
+PACKAGE = "package"
+INPUT = "input"
 BBL = "bbl"
 HOLD = "hold"
+
+_CLASS_STATEMENT = re.compile(
+    r"\\(?:documentclass|LoadClass(?:WithOptions)?)(?:\[[^\]]*\])?\s*\{([^}]+)\}"
+)
+_PACKAGE_STATEMENT = re.compile(
+    r"\\(?:usepackage|RequirePackage(?:WithOptions)?)(?:\[[^\]]*\])?\s*\{([^}]+)\}"
+)
+_INPUT_STATEMENT = re.compile(r"\\(?:input|InputIfFileExists)\s*\{([^}\\]+)\}")
 
 
 @dataclass(frozen=True)
@@ -141,8 +156,50 @@ def _first_match(patterns: Sequence[Pattern], rel: str) -> Optional[Pattern]:
     return next((pattern for pattern in patterns if pattern.matches(rel)), None)
 
 
-def _class_names(text: str) -> list[str]:
-    return list(dict.fromkeys(match.group(1).strip() for match in _DOCUMENTCLASS.finditer(text)))
+def _statements(text: str, follow_inputs: bool) -> Iterator[tuple[str, str]]:
+    """(origin, file name) of every class, package, and — when *follow_inputs* — input statement.
+
+    A class statement names one ``.cls``; a package statement names a
+    comma-separated list of ``.sty`` files; an input statement names its
+    file as written (``\\input{foo}`` reads ``foo.tex`` or ``foo``). A name
+    carrying a backslash (``\\jobname.rty``) is a macro's, not a file's.
+    """
+    for match in _CLASS_STATEMENT.finditer(text):
+        yield CLASS, f"{match.group(1).strip()}.cls"
+    for match in _PACKAGE_STATEMENT.finditer(text):
+        for name in match.group(1).split(","):
+            if name.strip():
+                yield PACKAGE, f"{name.strip()}.sty"
+    if follow_inputs:
+        for match in _INPUT_STATEMENT.finditer(text):
+            yield INPUT, f"{match.group(1).strip()}.tex"
+            yield INPUT, match.group(1).strip()
+
+
+def _dependency_files(
+    paths: Sequence[str], text: str, read_file: Callable[[str], str]
+) -> list[KeptFile]:
+    """The class, package, and input files the document *text* names, directly or through them.
+
+    A statement's file name resolves against the project-relative *paths*
+    ignoring case — the compile runs in the project root, where TeX looks
+    first. The main text names classes and packages only: its ``\\input``
+    files are inlined by ``latexpand``. Every file found is read through
+    *read_file* and scanned in turn, inputs included, until nothing new
+    turns up.
+    """
+    available = {rel.casefold(): rel for rel in paths}
+    found: dict[str, str] = {}
+    pending = [(text, False)]
+    while pending:
+        current, follow_inputs = pending.pop(0)
+        for origin, name in _statements(current, follow_inputs):
+            rel = available.get(name.casefold())
+            if rel is None or rel in found:
+                continue
+            found[rel] = origin
+            pending.append((read_file(rel), True))
+    return [KeptFile(rel, origin) for rel, origin in found.items()]
 
 
 def _ignored_files(
@@ -162,7 +219,9 @@ def _ignored_files(
     return ignored
 
 
-def _auto_discovered(paths: Sequence[str], text: str, bbl_name: str) -> list[KeptFile]:
+def _auto_discovered(
+    paths: Sequence[str], text: str, bbl_name: str, read_file: Callable[[str], str]
+) -> list[KeptFile]:
     """The files among *paths* the document *text* names (the main file excluded)."""
     references = FigureReferences(text)
     discovered = [
@@ -171,11 +230,7 @@ def _auto_discovered(paths: Sequence[str], text: str, bbl_name: str) -> list[Kep
         if posixpath.splitext(rel)[1].lower() in IMAGE_SUFFIXES
         and references.resolving_argument(rel) is not None
     ]
-    for name in _class_names(text):
-        class_file = f"{name.casefold()}.cls"
-        discovered.extend(
-            KeptFile(rel, CLASS) for rel in paths if "/" not in rel and rel.casefold() == class_file
-        )
+    discovered += _dependency_files(paths, text, read_file)
     if bbl_name in paths:
         discovered.append(KeptFile(bbl_name, BBL))
     return discovered
@@ -198,14 +253,17 @@ def plan_retention(
     text: str,
     bbl_required: bool,
     *,
+    read_file: Callable[[str], str],
     hold: Sequence[Pattern] = (),
     ignore: Sequence[Pattern] = (),
 ) -> RetentionPlan:
     """Decide which of the project-relative *paths* ship; see the module docstring.
 
-    *text* is the flattened main file after ``latexpand``; *bbl_required*
-    says the document uses ``\\bibliography``, whose ``<stem>.bbl`` then must
-    be among *paths* (checked by the caller) and cannot be ignored.
+    *text* is the flattened main file after ``latexpand``; *read_file*
+    returns the text of a project file among *paths*, for the class and
+    package scan; *bbl_required* says the document uses ``\\bibliography``,
+    whose ``<stem>.bbl`` then must be among *paths* (checked by the
+    caller) and cannot be ignored.
     """
     bbl_name = f"{posixpath.splitext(main_name)[0]}.bbl"
     required = {main_name, bbl_name} if bbl_required else {main_name}
@@ -213,7 +271,10 @@ def plan_retention(
     plan.ignored = _ignored_files(paths, ignore, required)
     ignored_paths = {rel for rel, _ in plan.ignored}
     candidates = [rel for rel in paths if rel != main_name and rel not in ignored_paths]
-    plan.kept = [KeptFile(main_name, MAIN), *_auto_discovered(candidates, text, bbl_name)]
+    plan.kept = [
+        KeptFile(main_name, MAIN),
+        *_auto_discovered(candidates, text, bbl_name, read_file),
+    ]
     keep_set = {kept.path for kept in plan.kept}
     held = _held_files(candidates, keep_set, hold)
     plan.kept += held
@@ -260,8 +321,10 @@ def describe(plan: RetentionPlan) -> list[str]:
         by_origin.setdefault(kept.origin, []).append(kept.path)
     figures = by_origin.get(FIGURE, [])
     segments = [f"{len(figures)} figure(s)" if figures else "no figures"]
-    for origin, label in ((CLASS, "class"), (BBL, "bbl")):
-        segments += [f"{label} {path}" for path in by_origin.get(origin, [])]
+    labels = ((CLASS, "class"), (PACKAGE, "package"), (INPUT, "input"), (BBL, "bbl"))
+    segments += [
+        f"{label} {path}" for origin, label in labels for path in by_origin.get(origin, [])
+    ]
     if by_origin.get(HOLD):
         segments.append("held " + ", ".join(by_origin[HOLD]))
     lines = [f"Files kept: {len(plan.kept)} — " + ", ".join(segments)]

@@ -10,9 +10,10 @@ The original project is never modified — every step runs on a temp copy:
 2. ``latexpand`` flattens ``\\input``/``\\include`` into the single main
    ``.tex``; the leftover ``.tex`` files are deleted.
 3. File retention (``tex_tool.submit.retention``): the deliverable keeps
-   the main file, the images its figure commands resolve to, the ``.cls``
-   it names, its ``.bbl``, and the files of the project's hold list; the
-   ignore list removes. Everything else stays behind.
+   the main file, the images its figure commands resolve to, the class and
+   package files it names (and those name in turn), its ``.bbl``, and the
+   files of the project's hold list; the ignore list removes. Everything
+   else stays behind.
 4. With ``--flatten-figures``: subdirectory images move to the output root
    and ``\\includegraphics``/``\\graphicspath`` references are rewritten.
 5. Target-specific line numbers: checked, never edited — ``arxiv`` refuses
@@ -389,6 +390,7 @@ def _select_files(
         main_name,
         _read_tex(clean_out / main_name)[0],
         uses_bibtex,
+        read_file=lambda rel: _read_tex(stage / rel)[0],
         hold=hold,
         ignore=ignore,
     )

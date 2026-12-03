@@ -325,6 +325,46 @@ class TestRetention:
 
         assert (out / "orcid-ID.png").read_bytes() == b"PNG"
 
+    def test_local_packages_and_class_chain_ship(
+        self, tmp_path: Path, fake_externals: FakeExternals, capsys: pytest.CaptureFixture
+    ) -> None:
+        # what the compile reads beyond figures: the document's packages,
+        # the base class its class loads, and the file that class inputs
+        project = make_project(tmp_path, lineno=False)
+        (project / "main.tex").write_text(
+            MAIN_TEX.replace("[linenumbers]", "", 1).replace(
+                "\\usepackage{graphicx}", "\\usepackage{graphicx, mymac}"
+            ),
+            encoding="utf-8",
+        )
+        (project / "aastex701.cls").write_text(
+            "\\LoadClassWithOptions{basecls}\n\\RequirePackage{natbib}\n", encoding="utf-8"
+        )
+        (project / "basecls.cls").write_text("\\input{base-settings.cfg}\n", encoding="utf-8")
+        (project / "base-settings.cfg").write_text("% shared settings\n", encoding="utf-8")
+        (project / "mymac.sty").write_text("\\RequirePackage{leaf}\n", encoding="utf-8")
+        (project / "leaf.sty").write_text("\\ProvidesPackage{leaf}\n", encoding="utf-8")
+        (project / "oldstyle.sty").write_text("% no longer named\n", encoding="utf-8")
+        out = tmp_path / "o"
+
+        run_submit(project, out, verify=False)
+
+        assert files(out) == [
+            "aastex701.cls",
+            "base-settings.cfg",
+            "basecls.cls",
+            "figs/fig1.pdf",
+            "leaf.sty",
+            "main.bbl",
+            "main.tex",
+            "mymac.sty",
+        ]
+        captured = capsys.readouterr().out
+        assert "class aastex701.cls, class basecls.cls, " in captured
+        assert "package mymac.sty, package leaf.sty, " in captured
+        assert "input base-settings.cfg, bbl main.bbl" in captured
+        assert "Not shipped, project root: Makefile, oldstyle.sty, orcid-ID.png" in captured
+
     def test_hold_list_matches_by_name_glob_and_regex(
         self, tmp_path: Path, fake_externals: FakeExternals, capsys: pytest.CaptureFixture
     ) -> None:
@@ -888,15 +928,25 @@ class TestSubmitLive:
         (project / "main.tex").write_text(
             "\\documentclass{article}\n"
             "\\usepackage{graphicx}\n"
+            "\\usepackage{mymac}\n"
             "\\newcommand{\\deadmacro}{z}\n"
             "\\begin{document}\n"
             "\\input{sec/intro}\n"
+            "\\pkgword\n"
             "\\includegraphics{figs/fig.pdf}\n"
             "\\bibliography{refs}\n"
             "\\end{document}\n",
             encoding="utf-8",
         )
         (project / "sec" / "intro.tex").write_text("Hello intro.\n", encoding="utf-8")
+        # a local package chain the compile reads, and a style nothing names
+        (project / "mymac.sty").write_text(
+            "\\ProvidesPackage{mymac}\n\\RequirePackage{mysub}\n", encoding="utf-8"
+        )
+        (project / "mysub.sty").write_text(
+            "\\ProvidesPackage{mysub}\n\\newcommand{\\pkgword}{pkgword}\n", encoding="utf-8"
+        )
+        (project / "oldstyle.sty").write_text("% no longer named\n", encoding="utf-8")
         shutil.copy2(article.parent / "fig.pdf", project / "figs" / "fig.pdf")
         (project / "data" / "keep-me.txt").write_text(
             "held through the config directory\n", encoding="utf-8"
@@ -931,12 +981,16 @@ class TestSubmitLive:
         assert "lineno" not in flat
         assert "\\deadmacro" not in flat
         assert "Hello intro." in flat
+        # the package chain ships (the compile would fail without it: \pkgword
+        # is defined there), the unnamed style stays behind
         assert files(out) == [
             "data/keep-me.txt",
             "figs/fig.pdf",
             "main.bbl",
             "main.pdf",
             "main.tex",
+            "mymac.sty",
+            "mysub.sty",
         ]
         assert (out / "main.pdf").read_bytes().startswith(b"%PDF")  # built from the deliverable
 

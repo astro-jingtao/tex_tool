@@ -2,6 +2,12 @@
 
 Notable changes, newest first.
 
+## 2026-12-03
+
+### Changed
+
+- `submit` auto-discovery covers what the compile reads: the `.cls` of `\documentclass` and the `.sty` of every `\usepackage`/`\RequirePackage` name ship when the project holds the file, and each shipped class or package file is read in turn — the classes of its `\LoadClass`/`\LoadClassWithOptions`, its further packages, and the files of its `\input`/`\InputIfFileExists` ship as well, recursively. A TeX name resolves against the project root ignoring case. A `.bst` (read by bibtex, not by the compile) stays a hold-list file. The `Files kept` report line names `package` and `input` sources.
+
 ## 2026-11-27
 
 ### Added

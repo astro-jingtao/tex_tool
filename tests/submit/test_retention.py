@@ -9,7 +9,9 @@ from tex_tool.submit.retention import (
     CLASS,
     FIGURE,
     HOLD,
+    INPUT,
     MAIN,
+    PACKAGE,
     KeptFile,
     RetentionPlan,
     apply_retention,
@@ -42,6 +44,9 @@ PROJECT = [
     "schemes/diagram.eps",
     "schemes/logo.png",
 ]
+# Texts of the fixture's class file: it requires a package TeX supplies, so
+# the scan through it finds nothing of the project.
+SOURCES = {"aastex701.cls": "\\RequirePackage{natbib}\n"}
 AUTO_DISCOVERED = {
     "main.tex": MAIN,
     "figures/fig1.pdf": FIGURE,
@@ -53,6 +58,11 @@ AUTO_DISCOVERED = {
 }
 
 
+def read_project(rel: str) -> str:
+    """The text of project file *rel* in the fixture."""
+    return SOURCES.get(rel, "")
+
+
 def plan(
     text: str = TEXT, bbl_required: bool = True, hold: str = "", ignore: str = ""
 ) -> RetentionPlan:
@@ -62,6 +72,7 @@ def plan(
         "main.tex",
         text,
         bbl_required,
+        read_file=read_project,
         hold=parse_patterns(hold, "hold.txt"),
         ignore=parse_patterns(ignore, "ignore.txt"),
     )
@@ -177,6 +188,124 @@ class TestPlanRetention:
         ]
 
 
+class TestDependencyFiles:
+    """Classes and packages the document names, and what those files name in turn."""
+
+    DEPENDENCY_TEXT = r"""\documentclass[twocolumn]{aastex701}
+\bibliographystyle{aasjournal}
+\usepackage{amsmath}
+\usepackage[margin=1in]{mymac, styles/aux}
+\RequirePackageWithOptions{fontspec}
+\begin{document}
+x
+\end{document}
+"""
+    # aastex701.cls loads a base class and a TeX-supplied package; mymac.sty
+    # requires a leaf package, inputs a .def file, and probes a \jobname file
+    # (a macro name, not a file name); styles/aux.sty requires mymac back (a
+    # cycle); basecls.cls inputs a .cfg that requires one more package
+    DEPENDENCY_SOURCES = {
+        "aastex701.cls": "\\LoadClassWithOptions{basecls}\n\\RequirePackage{natbib}\n",
+        "base-settings.cfg": "\\RequirePackage{cfgpkg}\n",
+        "basecls.cls": "\\RequirePackage{leaf}\n\\input{base-settings.cfg}\n",
+        "cfgpkg.sty": "\\ProvidesPackage{cfgpkg}\n",
+        "leaf.sty": "\\ProvidesPackage{leaf}\n",
+        "mymac.def": "\\def\\mymacro{x}\n",
+        "mymac.sty": (
+            "\\ProvidesPackage{mymac}\n\\RequirePackage[options]{leaf}\n"
+            "\\input{mymac.def}\n\\InputIfFileExists{\\jobname.rty}{}{}\n"
+        ),
+        "styles/aux.sty": "\\ProvidesPackage{aux}\n\\RequirePackage{mymac,graphicx}\n",
+    }
+    DEPENDENCY_PROJECT = [
+        "aasjournal.bst",
+        "article.cls",
+        "main.tex",
+        "oldstyle.sty",
+        *DEPENDENCY_SOURCES,
+    ]
+
+    def plan_dependencies(self, ignore: str = "") -> RetentionPlan:
+        return plan_retention(
+            self.DEPENDENCY_PROJECT,
+            "main.tex",
+            self.DEPENDENCY_TEXT,
+            bbl_required=False,
+            read_file=lambda rel: self.DEPENDENCY_SOURCES.get(rel, ""),
+            ignore=parse_patterns(ignore, "ignore.txt"),
+        )
+
+    def test_classes_packages_and_inputs_are_followed_recursively(self) -> None:
+        result = self.plan_dependencies()
+
+        # amsmath, fontspec, natbib, graphicx are TeX-supplied: nothing to ship
+        assert origins(result) == {
+            "main.tex": MAIN,
+            "aastex701.cls": CLASS,
+            "basecls.cls": CLASS,
+            "mymac.sty": PACKAGE,
+            "styles/aux.sty": PACKAGE,
+            "leaf.sty": PACKAGE,
+            "cfgpkg.sty": PACKAGE,
+            "mymac.def": INPUT,
+            "base-settings.cfg": INPUT,
+        }
+        # the .bst only bibtex would read, an unnamed class, an unnamed style
+        assert result.dropped == ["aasjournal.bst", "article.cls", "oldstyle.sty"]
+        assert describe(result) == [
+            "Files kept: 9 — no figures, class aastex701.cls, class basecls.cls, "
+            "package mymac.sty, package styles/aux.sty, package leaf.sty, package cfgpkg.sty, "
+            "input mymac.def, input base-settings.cfg",
+            "Not shipped, project root: aasjournal.bst, article.cls, oldstyle.sty",
+        ]
+
+    def test_names_resolve_ignoring_case(self) -> None:
+        text = "\\documentclass{AAS-TEX}\n\\usepackage{MyMac}\n"
+        paths = ["main.tex", "aas-tex.cls", "mymac.sty"]
+
+        result = plan_retention(paths, "main.tex", text, False, read_file=read_project)
+
+        assert origins(result) == {
+            "main.tex": MAIN,
+            "aas-tex.cls": CLASS,
+            "mymac.sty": PACKAGE,
+        }
+
+    def test_an_input_name_gets_its_tex_extension(self) -> None:
+        sources = {"base.cls": "\\input{settings}\n"}
+        paths = ["main.tex", "base.cls", "settings.tex"]
+
+        result = plan_retention(
+            paths,
+            "main.tex",
+            "\\documentclass{base}\n",
+            False,
+            read_file=lambda rel: sources.get(rel, ""),
+        )
+
+        assert origins(result)["settings.tex"] == INPUT
+
+    def test_the_main_texts_inputs_are_not_followed(self) -> None:
+        # latexpand inlined them: the compile does not read the file again
+        paths = ["main.tex", "tables.tex", "aastex701.cls"]
+        text = "\\documentclass{aastex701}\n\\input{tables}\n"
+
+        result = plan_retention(paths, "main.tex", text, False, read_file=read_project)
+
+        assert origins(result) == {"main.tex": MAIN, "aastex701.cls": CLASS}
+        assert result.dropped == ["tables.tex"]
+
+    def test_ignore_removes_a_package_and_what_only_it_named(self) -> None:
+        result = self.plan_dependencies(ignore="mymac.sty\n")
+
+        assert [(rel, pattern.text) for rel, pattern in result.ignored] == [
+            ("mymac.sty", "mymac.sty")
+        ]
+        assert "mymac.def" not in origins(result)  # named by mymac.sty alone
+        assert "mymac.def" in result.dropped
+        assert "leaf.sty" in origins(result)  # basecls.cls still names it
+
+
 class TestApplyRetention:
     def test_reduces_the_tree_and_copies_missing_kept_files(self, tmp_path: Path) -> None:
         stage, tree = tmp_path / "stage", tmp_path / "tree"
@@ -218,6 +347,7 @@ class TestDescribe:
             "main.tex",
             "\\documentclass{article}\n",
             bbl_required=True,
+            read_file=read_project,
             hold=parse_patterns("nope\n", "hold.txt"),
         )
 
@@ -230,7 +360,9 @@ class TestDescribe:
     def test_stayed_behind_files_are_grouped(self) -> None:
         paths = ["main.tex", "tables.tex", "notes.txt", "old/a.pdf", "old/b.tex", "figs/c.png"]
 
-        lines = describe(plan_retention(paths, "main.tex", "", bbl_required=False))
+        lines = describe(
+            plan_retention(paths, "main.tex", "", bbl_required=False, read_file=read_project)
+        )
 
         assert lines == [
             "Files kept: 1 — no figures",
