@@ -706,6 +706,22 @@ class TestVerify:
 
         assert files(tmp_path / "o") == ["aastex701.cls", "figs/fig1.pdf", "main.bbl", "main.tex"]
 
+    def test_build_artifacts_are_dropped_from_the_stage_only(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        # <stem>.* build artifacts are removed from the staging copy before
+        # the cleaner runs; the project keeps every byte of them
+        project = make_project(tmp_path, lineno=False)
+        (project / "main.aux").write_text("aux", encoding="utf-8")
+        (project / "main.log").write_text("log", encoding="utf-8")
+        artifacts = ("main.aux", "main.log", "main.pdf")
+        before = {rel: (project / rel).read_bytes() for rel in artifacts}
+
+        run_submit(project, tmp_path / "o", verify=False)
+
+        assert files(tmp_path / "o") == ["aastex701.cls", "figs/fig1.pdf", "main.bbl", "main.tex"]
+        assert {rel: (project / rel).read_bytes() for rel in artifacts} == before
+
     def test_compile_method_file_overrides_vscode(
         self,
         tmp_path: Path,
