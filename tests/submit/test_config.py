@@ -89,7 +89,7 @@ class TestInitCli:
         project = tmp_path / "paper"
         project.mkdir()
 
-        main(["init", str(project), "--template", "aastex"])
+        main(["submit", "init", str(project), "--template", "aastex"])
 
         assert (project / ".tex-tool" / HOLD_FILENAME).is_file()
         out = capsys.readouterr().out
@@ -105,7 +105,7 @@ class TestInitCli:
         (project / ".tex-tool").mkdir(parents=True)
         (project / ".tex-tool" / HOLD_FILENAME).write_text("Makefile\n", encoding="utf-8")
 
-        main(["init", str(project), "-t", "aastex"])
+        main(["submit", "init", str(project), "-t", "aastex"])
 
         assert f"Exists, left unchanged: {project.resolve() / '.tex-tool' / HOLD_FILENAME}" in (
             capsys.readouterr().out
@@ -115,7 +115,7 @@ class TestInitCli:
     def test_list_prints_the_templates_and_writes_nothing(
         self, tmp_path: Path, capsys: pytest.CaptureFixture
     ) -> None:
-        main(["init", str(tmp_path), "--list"])
+        main(["submit", "init", str(tmp_path), "--list"])
 
         assert capsys.readouterr().out.splitlines() == [
             f"Template directory: {templates_dir()}",
@@ -125,8 +125,8 @@ class TestInitCli:
 
     def test_template_or_list_is_required(self) -> None:
         with pytest.raises(SystemExit):
-            main(["init"])
+            main(["submit", "init"])
 
     def test_missing_project_directory_is_an_error(self, tmp_path: Path) -> None:
         with pytest.raises(SystemExit, match="project directory not found"):
-            main(["init", str(tmp_path / "absent"), "--template", "aastex"])
+            main(["submit", "init", str(tmp_path / "absent"), "--template", "aastex"])

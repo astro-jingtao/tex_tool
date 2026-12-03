@@ -2,7 +2,7 @@
 
 ``.tex-tool/`` inside the project holds the run's configuration in files of fixed names, so a project carries its settings without command-line flags: ``compile-method.txt`` (the verification build), ``hold.txt`` and ``ignore.txt`` (the two file lists of the retention step). A flag naming a file (``--compile-method``, ``--hold``, ``--ignore``) replaces the directory's file of the same kind. The directory is tool state: it is never staged and never ships with a submission.
 
-Starting points for the list files ship with the package under ``templates/<name>/`` — one directory per document class template — and ``tex-tool init`` copies them into a project's configuration directory.
+Starting points for the list files ship with the package under ``templates/<name>/`` — one directory per document class template — and ``tex-tool submit init`` copies them into a project's configuration directory.
 """
 
 import argparse
@@ -79,7 +79,7 @@ def init_config(project: Path, template: str) -> list[tuple[Path, bool]]:
 
 
 def add_subparser(subparsers: argparse._SubParsersAction) -> None:
-    """Register the ``init`` subcommand on *subparsers*."""
+    """Register the ``submit init`` subcommand on the ``submit`` group's *subparsers*."""
     parser = subparsers.add_parser(COMMAND, help=COMMAND_HELP)
     parser.add_argument(
         "project_dir",
@@ -103,7 +103,7 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> None:
 
 
 def run(args: argparse.Namespace) -> None:
-    """Handle ``init``: write a template's files, or list the templates."""
+    """Handle ``submit init``: write a template's files, or list the templates."""
     root = templates_dir()
     if args.list:
         print(f"Template directory: {root}")

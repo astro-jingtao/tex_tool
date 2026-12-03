@@ -78,7 +78,7 @@ Hold is unconditional in both directions. A pattern that matches a `.tex` file `
 | `hold.txt` | Hold patterns. | Present, or `--hold` names another file. |
 | `ignore.txt` | Ignore patterns. | Present, or `--ignore` names another file. |
 
-The directory belongs to the tool, not to the document. It is never copied into the staging area and never ships, whatever the hold list says. The same holds for version-control metadata (`.git/`) and for the output root (`submit/`, or the directory `-o` names when it lies inside the project). `tex-tool init` writes a shipped template's files into the directory as a starting point, leaving existing files unchanged — see [Configuration templates](submit.md#configuration-templates).
+The directory belongs to the tool, not to the document. It is never copied into the staging area and never ships, whatever the hold list says. The same holds for version-control metadata (`.git/`) and for the output root (`submit/`, or the directory `-o` names when it lies inside the project). `tex-tool submit init` writes a shipped template's files into the directory as a starting point, leaving existing files unchanged — see [Configuration templates](submit.md#configuration-templates).
 
 ## What is not a project file
 
@@ -107,7 +107,7 @@ Note: hold pattern matches no project file: orcid_id.png
 
 Auto-discovery reads the flattened main file and the class and package files it names; it does not run TeX. Three kinds of file are invisible to it and ship only through the hold list:
 
-- **Files a class or package loads conditionally.** AASTeX includes `orcid-ID.png` next to the author name when an author carries an ORCID key and the file exists; the class probes the file with `\IfFileExists`, no command of the document names it. Hold it — `tex-tool init --template aastex` writes a hold list that does ([Configuration templates](submit.md#configuration-templates)).
+- **Files a class or package loads conditionally.** AASTeX includes `orcid-ID.png` next to the author name when an author carries an ORCID key and the file exists; the class probes the file with `\IfFileExists`, no command of the document names it. Hold it — `tex-tool submit init --template aastex` writes a hold list that does ([Configuration templates](submit.md#configuration-templates)).
 - **Files the main text names with commands outside the figure and package families** — `\lstinputlisting`, `\includesvg`, a data file read by a package, a figure passed through a macro argument (`\myfig{plot2}` where `\myfig` calls `\includegraphics`), a `.bst` named by `\bibliographystyle` (bibtex reads it, the compile does not; arXiv runs no bibtex and the `.bbl` already carries the formatted bibliography).
 - **Files reached through a macro** — `\InputIfFileExists{\jobname.rty}`, a file name built from parts. Only names written out in full are followed.
 
@@ -139,7 +139,7 @@ The author wants the ORCID icon in the deliverable and nothing else beyond the d
 orcid-ID.png
 ```
 
-`tex-tool submit paper --flatten-figures` then decides:
+`tex-tool submit run paper --flatten-figures` then decides:
 
 | File | Ships | By |
 | --- | --- | --- |

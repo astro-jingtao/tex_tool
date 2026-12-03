@@ -6,10 +6,11 @@ Notable changes, newest first.
 
 ### Added
 
-- `tex-tool init [PROJECT_DIR] --template NAME`: copy a shipped configuration template into the project's `.tex-tool/` directory; a file already there is left unchanged and reported. `tex-tool init --list` prints the template directory and the templates. One template ships, `aastex`: a `hold.txt` holding `orcid-ID.png`, the ORCID icon the class loads conditionally.
+- `tex-tool submit init [PROJECT_DIR] --template NAME`: copy a shipped configuration template into the project's `.tex-tool/` directory; a file already there is left unchanged and reported. `tex-tool submit init --list` prints the template directory and the templates. One template ships, `aastex`: a `hold.txt` holding `orcid-ID.png`, the ORCID icon the class loads conditionally.
 
 ### Changed
 
+- `tex-tool submit` is a command group: the pipeline runs as `tex-tool submit run PROJECT_DIR` (previously `tex-tool submit PROJECT_DIR`), and the template command lives under it as `tex-tool submit init` (previously the top-level `tex-tool init`) — starting the configuration is a sub-behavior of `submit`.
 - `submit` auto-discovery covers what the compile reads: the `.cls` of `\documentclass` and the `.sty` of every `\usepackage`/`\RequirePackage` name ship when the project holds the file, and each shipped class or package file is read in turn — the classes of its `\LoadClass`/`\LoadClassWithOptions`, its further packages, and the files of its `\input`/`\InputIfFileExists` ship as well, recursively. A TeX name resolves against the project root ignoring case; an ignored class or package file is not read, so what only it named stays behind with it. A `.bst` (read by bibtex, not by the compile) stays a hold-list file. The `Files kept` report line names `package` and `input` sources.
 
 ## 2026-11-27

@@ -7,7 +7,7 @@ description: Use the tex-tool CLI for TeX, BibTeX, and LTeX chores — merge or 
 
 ## Role
 
-Drive the installed `tex-tool` CLI — the `tex_tool` Python package — for TeX, BibTeX, and LTeX chores. One entry point, `tex-tool <group> <command> ...`: the groups `bib` and `dict`, plus the top-level `clean`, `abstract`, `submit`, and `init`. Only `bib add --scix` touches the network.
+Drive the installed `tex-tool` CLI — the `tex_tool` Python package — for TeX, BibTeX, and LTeX chores. One entry point, `tex-tool <group> <command> ...`: the groups `bib`, `dict`, and `submit` (`run`, `init`), plus the top-level `clean` and `abstract`. Only `bib add --scix` touches the network.
 
 Verify before first use in a session: `tex-tool --help` runs (the package is installed and importable). `tex-tool clean` and `tex-tool submit` additionally need the external `arxiv_latex_cleaner` CLI on PATH; `submit` also needs `latexpand`, and its verification step needs `pdflatex` plus `pdftotext`.
 
@@ -45,7 +45,7 @@ To make this skill available to Claude Code on a machine, run `python -m tex_too
 
 ## submit — submission-ready project copy
 
-`tex-tool submit PROJECT_DIR [-o OUTPUT] [--main FILE] [--target {arxiv,aas}] [--flatten-figures] [--strip-unused-macros] [--compile-method FILE] [--hold FILE] [--ignore FILE] [--no-verify] [--keep-pdf]`
+`tex-tool submit run PROJECT_DIR [-o OUTPUT] [--main FILE] [--target {arxiv,aas}] [--flatten-figures] [--strip-unused-macros] [--compile-method FILE] [--hold FILE] [--ignore FILE] [--no-verify] [--keep-pdf]`
 
 Builds a flattened, submission-ready copy of a whole LaTeX project. Every step runs on a temp copy:
 
@@ -60,9 +60,9 @@ Builds a flattened, submission-ready copy of a whole LaTeX project. Every step r
 
 The root `.tex` is auto-detected (contains `\documentclass`, referenced by no other `.tex`); when several candidates exist the command names them and asks for `--main`. OUTPUT defaults to `<project>/submit/<timestamp>` inside the project and carries its own ignore-everything `.gitignore`; previous submit outputs, `.git/` and the `.tex-tool/` configuration directory never enter a submission copy. The final size is printed with a warning above the 50 MB arXiv source limit. The full behavior reference is `docs/submit.md` in the tex_tool repository, the file-selection rule `docs/submit-retention.md`.
 
-## init — configuration templates
+## submit init — configuration templates
 
-`tex-tool init [PROJECT_DIR] --template NAME` copies the files of a shipped configuration template into the project's `.tex-tool/` directory (default: the current directory); a file already there is left unchanged and reported. `tex-tool init --list` prints the template directory (inside the installed package) and the templates; an unknown name is an error listing them. One template ships: `aastex` — a `hold.txt` holding `orcid-ID.png`, the ORCID icon the AASTeX class loads for authors carrying an ORCID key. Run it before `submit` on an AASTeX project that has no `.tex-tool/hold.txt` yet; the shipped files are starting points to edit, not replacements for the project's own lists.
+`tex-tool submit init [PROJECT_DIR] --template NAME` copies the files of a shipped configuration template into the project's `.tex-tool/` directory (default: the current directory); a file already there is left unchanged and reported. `tex-tool submit init --list` prints the template directory (inside the installed package) and the templates; an unknown name is an error listing them. One template ships: `aastex` — a `hold.txt` holding `orcid-ID.png`, the ORCID icon the AASTeX class loads for authors carrying an ORCID key. Run it before `submit run` on an AASTeX project that has no `.tex-tool/hold.txt` yet; the shipped files are starting points to edit, not replacements for the project's own lists.
 
 ## dict — LTeX support files
 

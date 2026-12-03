@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/astro-jingtao/tex_tool/actions/workflows/ci.yml/badge.svg)](https://github.com/astro-jingtao/tex_tool/actions/workflows/ci.yml)
 
-A small collection of utilities for TeX, BibTeX, and LTeX workflows, exposed through a single CLI: `tex-tool <group> <command> ...` (`bib`, `dict` groups plus top-level `clean`, `abstract`, and `submit`).
+A small collection of utilities for TeX, BibTeX, and LTeX workflows, exposed through a single CLI: `tex-tool <group> <command> ...` (`bib`, `dict`, and `submit` groups plus top-level `clean` and `abstract`).
 
 ## Modules and CLI
 
@@ -151,8 +151,8 @@ Options:
 
 ### Submission preparation
 
-- Modules: `tex_tool.submit.prepare` (pipeline orchestration and CLI), `tex_tool.submit.config` (the project's configuration directory and the shipped configuration templates with `tex-tool init`), `tex_tool.submit.retention` (which project files ship), `tex_tool.submit.linenumbers` (line-number policy checks), `tex_tool.submit.figs` (figure reference resolution and flattening), `tex_tool.submit.macros` (unused-macro detection and stripping), `tex_tool.submit.verify` (compile-method resolution and compile-and-compare verification)
-- CLI: `tex-tool submit`, `tex-tool init`
+- Modules: `tex_tool.submit.prepare` (pipeline orchestration and CLI), `tex_tool.submit.config` (the project's configuration directory and the shipped configuration templates with `tex-tool submit init`), `tex_tool.submit.retention` (which project files ship), `tex_tool.submit.linenumbers` (line-number policy checks), `tex_tool.submit.figs` (figure reference resolution and flattening), `tex_tool.submit.macros` (unused-macro detection and stripping), `tex_tool.submit.verify` (compile-method resolution and compile-and-compare verification)
+- CLI: `tex-tool submit run`, `tex-tool submit init`
 - Full behavior reference: [docs/submit.md](docs/submit.md); the file-selection rule: [docs/submit-retention.md](docs/submit-retention.md)
 
 Builds a flattened, submission-ready copy of a whole LaTeX project — every step runs on a temp copy:
@@ -160,28 +160,28 @@ Builds a flattened, submission-ready copy of a whole LaTeX project — every ste
 ```bash
 # start the project's .tex-tool/ from the AASTeX template (a hold.txt that keeps
 # the ORCID icon the class loads conditionally); files already there are left alone
-tex-tool init path/to/project --template aastex
-tex-tool init --list   # the template directory and the templates
+tex-tool submit init path/to/project --template aastex
+tex-tool submit init --list   # the template directory and the templates
 
 # arXiv-ready copy, verified, landing in <project>/submit/<timestamp>
-tex-tool submit path/to/project
+tex-tool submit run path/to/project
 
 # AAS journal submission (line numbers must be active; skips verification)
-tex-tool submit path/to/project --target aas --no-verify
+tex-tool submit run path/to/project --target aas --no-verify
 
 # figures flattened into the output root, unused macros stripped
-tex-tool submit path/to/project --flatten-figures --strip-unused-macros
+tex-tool submit run path/to/project --flatten-figures --strip-unused-macros
 
 # pin the verification build with an explicit command list (one per line;
 # the same list is found on its own in <project>/.tex-tool/compile-method.txt)
-tex-tool submit path/to/project --compile-method build.txt
+tex-tool submit run path/to/project --compile-method build.txt
 
 # keep the ORCID icon AASTeX loads conditionally: <project>/.tex-tool/hold.txt holds "orcid-ID.png"
-# (tex-tool init --template aastex writes exactly that file)
-tex-tool submit path/to/project --flatten-figures
+# (tex-tool submit init --template aastex writes exactly that file)
+tex-tool submit run path/to/project --flatten-figures
 
 # leave <stem>.pdf, compiled from the flattened copy, in the output directory to look at
-tex-tool submit path/to/project --keep-pdf
+tex-tool submit run path/to/project --keep-pdf
 ```
 
 The pipeline: `arxiv_latex_cleaner` strips comments (a `<stem>.bbl` must already exist next to the main file for `\bibliography` documents); `latexpand` inlines `\input`/`\include` into the single main `.tex`; the deliverable then keeps exactly `(auto-discovered ∪ hold) − ignore` — the flattened file, the images its figure commands resolve to, the class and package files it names (the `.cls` of `\documentclass`, the `.sty` of `\usepackage`/`\RequirePackage`; each file found is read in turn and what it names — classes, packages, `\input` files — ships too), its `.bbl`, plus the files matched by the project's hold list, minus those matched by its ignore list (`.tex-tool/hold.txt` and `.tex-tool/ignore.txt`, or the files `--hold`/`--ignore` name: one glob or `re:` regex per line, matched against project-relative paths). A project file no command names — a `Makefile`, a `.bst`, a class's conditionally loaded `orcid-ID.png` — ships only when held. `--flatten-figures` moves subdirectory figures to the root and rewrites the references; the `--target` line-number policy is checked, never edited (`arxiv` refuses active line numbers, `aas` requires them); unused macro definitions are reported and optionally stripped. Verification reads the original project's existing `<stem>.pdf` (a missing PDF is an error — compile the project first), compiles the staged copy and the flattened output with the compile method taken from `--compile-method FILE` when given, else the project's `.tex-tool/compile-method.txt` when present (one command per line; problems are errors, not fallbacks), else the project's VSCode LaTeX Workshop settings when usable (default: `pdflatex` twice), and compares the PDF word streams — original vs staged copy validates the method, staged copy vs output the processing; `--keep-pdf` leaves the PDF compiled from the flattened output in the output directory (under `--no-verify` it compiles the output once for that purpose). The output directory carries its own `.gitignore`.

@@ -70,7 +70,7 @@ from tex_tool.submit.verify import (
     resolve_compile_method,
 )
 
-COMMAND = "submit"
+COMMAND = "run"
 COMMAND_HELP = "Prepare a flattened, submission-ready copy of a LaTeX project"
 
 DEFAULT_TARGET = "arxiv"
@@ -460,7 +460,7 @@ def prepare_submission(project_dir: str, options: SubmitOptions = DEFAULT_OPTION
 
 
 def add_subparser(subparsers: argparse._SubParsersAction) -> None:
-    """Register the ``submit`` subcommand on *subparsers*."""
+    """Register the ``submit run`` subcommand on the ``submit`` group's *subparsers*."""
     parser = subparsers.add_parser(COMMAND, help=COMMAND_HELP)
     parser.add_argument("project_dir", help="LaTeX project directory (never modified)")
     parser.add_argument(
@@ -523,7 +523,7 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> None:
 
 
 def run(args: argparse.Namespace) -> None:
-    """Handle ``submit``: build the submission-ready copy."""
+    """Handle ``submit run``: build the submission-ready copy."""
     prepare_submission(
         args.project_dir,
         SubmitOptions(

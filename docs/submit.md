@@ -1,12 +1,13 @@
 # `tex-tool submit` — behavior reference
 
-`tex-tool submit` builds a flattened, submission-ready copy of a LaTeX project: a single main `.tex` with everything inlined, the `.bbl` shipped next to it, figures at their original resolution, and — unless disabled — a compile-and-compare proof that the processed copy reproduces the original document. The original project is never written to: verification reads its existing `<stem>.pdf`, so the project must be compiled before `submit` runs (a normal build also leaves the `.bbl` that `\bibliography` documents must ship).
+`tex-tool submit` is a command group: `tex-tool submit run PROJECT_DIR` builds a flattened, submission-ready copy of a LaTeX project, and `tex-tool submit init` starts a project's configuration from a shipped template. The run produces a single main `.tex` with everything inlined, the `.bbl` shipped next to it, figures at their original resolution, and — unless disabled — a compile-and-compare proof that the processed copy reproduces the original document. The original project is never written to: verification reads its existing `<stem>.pdf`, so the project must be compiled before the run (a normal build also leaves the `.bbl` that `\bibliography` documents must ship).
 
 ```text
-tex-tool submit PROJECT_DIR [-o OUT] [--main FILE] [--target arxiv|aas]
-                            [--flatten-figures] [--strip-unused-macros]
-                            [--compile-method FILE] [--hold FILE] [--ignore FILE]
-                            [--no-verify] [--keep-pdf]
+tex-tool submit run PROJECT_DIR [-o OUT] [--main FILE] [--target arxiv|aas]
+                                [--flatten-figures] [--strip-unused-macros]
+                                [--compile-method FILE] [--hold FILE] [--ignore FILE]
+                                [--no-verify] [--keep-pdf]
+tex-tool submit init [PROJECT_DIR] --template NAME | --list
 ```
 
 ## Output placement
@@ -44,18 +45,18 @@ A flag naming a file replaces the configuration directory's file of that kind fo
 
 ### Configuration templates
 
-The package ships starting points for the list files, one directory per document class template, under `templates/` inside the installed `tex_tool/submit` package. `tex-tool init --list` prints that directory and the templates it holds:
+The package ships starting points for the list files, one directory per document class template, under `templates/` inside the installed `tex_tool/submit` package. `tex-tool submit init --list` prints that directory and the templates it holds:
 
 ```text
-tex-tool init [PROJECT_DIR] --template NAME
-tex-tool init --list
+tex-tool submit init [PROJECT_DIR] --template NAME
+tex-tool submit init --list
 ```
 
 | Template | Files | Content |
 | --- | --- | --- |
 | `aastex` | `hold.txt` | `orcid-ID.png` — the ORCID icon the AASTeX class loads for authors carrying an ORCID key; no command of the document names it |
 
-`tex-tool init` copies the template's files into the project's `.tex-tool/` directory (default: the current directory). A file already there is left unchanged and reported as such — the template is a starting point, never a replacement for the project's own lists; delete a file to have `init` write it again. The run prints the template directory, where the shipped files can be read. An unknown template name is an error listing the available ones.
+`tex-tool submit init` copies the template's files into the project's `.tex-tool/` directory (default: the current directory). A file already there is left unchanged and reported as such — the template is a starting point, never a replacement for the project's own lists; delete a file to have `init` write it again. The run prints the template directory, where the shipped files can be read. An unknown template name is an error listing the available ones.
 
 ## Pipeline
 

@@ -1,8 +1,8 @@
 """Single-entry CLI: composes the subcommand tree from the feature modules.
 
 Every feature module exposes ``add_subparser(subparsers)`` (registers its
-command(s) and calls ``parser.set_defaults(func=run)``) plus ``run(args)``;
-this module only wires the tree and dispatches.
+command(s) on a group's subparsers and calls ``parser.set_defaults(func=run)``)
+plus ``run(args)``; this module only wires the tree and dispatches.
 """
 
 import argparse
@@ -37,8 +37,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     comments.add_subparser(top)
     extract.add_subparser(top)
-    prepare.add_subparser(top)
-    config.add_subparser(top)
+
+    submit = top.add_parser("submit", help="Submission preparation")
+    submit_sub = submit.add_subparsers(dest="command", required=True, metavar="COMMAND")
+    prepare.add_subparser(submit_sub)
+    config.add_subparser(submit_sub)
     return parser
 
 

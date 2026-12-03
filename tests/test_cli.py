@@ -11,9 +11,9 @@ class TestTree:
             ["bib", "rename", "refs.bib", "a", "b"],
             ["bib", "search", "quasar"],
             ["clean", "main.tex"],
-            ["submit", str(tmp_path)],
-            ["init", str(tmp_path), "--template", "aastex"],
-            ["init", "--list"],
+            ["submit", "run", str(tmp_path)],
+            ["submit", "init", str(tmp_path), "--template", "aastex"],
+            ["submit", "init", "--list"],
             ["dict", "merge", "a.txt", "b.txt"],
             ["dict", "new-command", "-i", "nc.tex"],
             ["abstract", "main.tex"],
@@ -27,5 +27,11 @@ class TestTree:
             build_parser().parse_args([])
 
     def test_group_without_command_errors(self) -> None:
+        for argv in (["bib"], ["submit"]):
+            with pytest.raises(SystemExit):
+                build_parser().parse_args(argv)
+
+    def test_submit_takes_no_positional_on_the_group(self) -> None:
+        # the project directory belongs to `run`: the group alone rejects it
         with pytest.raises(SystemExit):
-            build_parser().parse_args(["bib"])
+            build_parser().parse_args(["submit", "paper"])

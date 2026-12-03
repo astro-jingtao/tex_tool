@@ -339,7 +339,7 @@ class TestRetention:
     def test_the_aastex_template_hold_list_ships_the_orcid_icon(
         self, tmp_path: Path, fake_externals: FakeExternals
     ) -> None:
-        # tex-tool init writes the template; the next submit run uses it
+        # tex-tool submit init writes the template; the next submit run uses it
         project = make_project(tmp_path, lineno=False)
         init_config(project, "aastex")
         out = tmp_path / "o"
@@ -879,7 +879,9 @@ class TestSubmitCli:
         project = make_project(tmp_path, lineno=False)
         out = tmp_path / "paper_submit"
 
-        main(["submit", str(project), "-o", str(out), "--no-verify", "--strip-unused-macros"])
+        main(
+            ["submit", "run", str(project), "-o", str(out), "--no-verify", "--strip-unused-macros"]
+        )
 
         flat = (out / "main.tex").read_text(encoding="utf-8")
         assert "\\newcommand{\\unused}{X}" not in flat
@@ -896,6 +898,7 @@ class TestSubmitCli:
         main(
             [
                 "submit",
+                "run",
                 str(project),
                 "-o",
                 str(out),
@@ -915,7 +918,18 @@ class TestSubmitCli:
         project = make_project(tmp_path, lineno=False)
         out = tmp_path / "o"
 
-        main(["submit", str(project), "-o", str(out), "--no-verify", "--compile-method", "m.txt"])
+        main(
+            [
+                "submit",
+                "run",
+                str(project),
+                "-o",
+                str(out),
+                "--no-verify",
+                "--compile-method",
+                "m.txt",
+            ]
+        )
 
         assert (out / "main.tex").is_file()
 
@@ -929,14 +943,14 @@ class TestSubmitCli:
             lambda dir_path, stem, _steps: (Path(dir_path) / f"{stem}.pdf").write_bytes(b"PDF"),
         )
 
-        main(["submit", str(project), "-o", str(out), "--no-verify", "--keep-pdf"])
+        main(["submit", "run", str(project), "-o", str(out), "--no-verify", "--keep-pdf"])
 
         assert (out / "main.pdf").read_bytes() == b"PDF"
 
     def test_cli_help_renders_percent_placeholders(self, capsys: pytest.CaptureFixture) -> None:
         # argparse runs help strings through %-formatting: a bare %DOC% crashes it.
         with pytest.raises(SystemExit) as exc:
-            main(["submit", "--help"])
+            main(["submit", "run", "--help"])
 
         assert exc.value.code == 0
         assert "%DOC%" in capsys.readouterr().out
