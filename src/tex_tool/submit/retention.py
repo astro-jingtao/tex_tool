@@ -23,7 +23,9 @@ project-relative paths. Hold keeps a file unconditionally — one no text scan
 can see, such as the icon a class loads conditionally; ignore removes one
 unconditionally. Ignore ranks above hold, and both rank above
 auto-discovery, with one limit: ignore cannot remove the main file or the
-``.bbl`` a ``\\bibliography`` document needs.
+``.bbl`` a ``\\bibliography`` document needs. An ignored class or package
+file is never read, so the scan does not continue through it: what only it
+named stays behind, what a shipping file names as well still ships.
 
 A file outside these sources — a ``.bst``, a file the main text names with
 a command outside the figure family — ships only through the hold list.

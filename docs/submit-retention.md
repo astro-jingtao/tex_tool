@@ -58,6 +58,8 @@ Matching is case-sensitive in both forms. An invalid regular expression is an er
 
 Ignore ranks above hold, and both rank above auto-discovery: a file matched by both lists stays behind; an auto-discovered figure named in the ignore list stays behind.
 
+Ignore also cuts the class and package scan: an ignored class or package file is never read, so nothing ships through it. A file that another shipping class or package names as well still ships by that route — ignoring `a.sty` drops `b.sty` when `a.sty` alone required it, and keeps `b.sty` when `c.sty` requires it too.
+
 The limit: the ignore list cannot remove a file the submission is defined by — the main `.tex`, and the `.bbl` of a document that uses `\bibliography`. An ignore pattern that matches one of them is an error naming the pattern and the file; the run stops before anything is written.
 
 ### Where held files land
