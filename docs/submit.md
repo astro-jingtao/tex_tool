@@ -28,6 +28,20 @@ tex-tool submit PROJECT_DIR [-o OUT] [--main FILE] [--target arxiv|aas]
 
 The pattern grammar and the retention rule are described in [File retention](submit-retention.md).
 
+### Configuration precedence
+
+Every setting resolves from the most explicit source to the least; a source applies only when the sources above it name nothing. Each one can be given by hand, and a value given by hand always wins over what the run would discover.
+
+| Setting | Given by hand | Discovered | Default |
+| --- | --- | --- | --- |
+| Compile method | `--compile-method FILE` | `.tex-tool/compile-method.txt`, then the `.vscode/settings.json` recipe when it can be translated | `pdflatex` twice |
+| Hold list | `--hold FILE` | `.tex-tool/hold.txt` | empty |
+| Ignore list | `--ignore FILE` | `.tex-tool/ignore.txt` | empty |
+| Root file | `--main FILE` | the one root `.tex` (step 1) | — (several candidates is an error) |
+| Output directory | `-o`/`--output DIR` | — | `<project>/submit/<timestamp>` |
+
+A flag naming a file replaces the configuration directory's file of that kind for the run; the two are never merged. A problem in a file given by hand or discovered in `.tex-tool/` is an error, never a fallback; only the `.vscode` recipe, which the run interprets rather than the user writing for it, degrades to the default. The configuration templates are not a precedence layer: `tex-tool init` writes a template's files into `.tex-tool/`, from where they are read like any file there. The remaining flags (`--target`, `--flatten-figures`, `--strip-unused-macros`, `--no-verify`, `--keep-pdf`) have no configuration file; they are flags with defaults.
+
 ### Configuration templates
 
 The package ships starting points for the list files, one directory per document class template, under `templates/` inside the installed `tex_tool/submit` package. `tex-tool init --list` prints that directory and the templates it holds:

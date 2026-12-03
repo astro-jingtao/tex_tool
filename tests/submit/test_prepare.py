@@ -254,6 +254,16 @@ class TestPrepare:
         with pytest.raises(ValueError, match="multiple root"):
             run_submit(project, tmp_path / "o", verify=False)
 
+    def test_main_flag_names_the_root_among_candidates(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        (project / "other_root.tex").write_text("\\documentclass{article}\n", encoding="utf-8")
+
+        run_submit(project, tmp_path / "o", main_tex="main.tex", verify=False)
+
+        assert "Intro content." in (tmp_path / "o" / "main.tex").read_text(encoding="utf-8")
+
 
 class TestRetention:
     """What ships: auto-discovered content plus the hold list, minus the ignore list."""
@@ -752,6 +762,11 @@ class TestVerify:
         )
         method = tmp_path / "mine.txt"
         method.write_text("xelatex %DOC%.tex\n", encoding="utf-8")
+        # a configured file loses against the explicit flag, the .vscode recipe too
+        (project / ".tex-tool").mkdir()
+        (project / ".tex-tool" / "compile-method.txt").write_text(
+            "lualatex %DOC%.tex\n", encoding="utf-8"
+        )
         seen_steps = []
         monkeypatch.setattr(
             "tex_tool.submit.prepare.compile_and_extract",
