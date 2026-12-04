@@ -13,6 +13,10 @@ Notable changes, newest first.
 - The switches of `submit run` take a `--no-` form that turns off what the configuration file turns on: `--no-flatten-figures`, `--no-strip-unused-macros`, `--no-keep-pdf`, and `--verify` beside the existing `--no-verify`.
 - `submit run --hold`, `--ignore` and `--compile-method` take their value as an array written in the configuration file's own syntax — `--hold '["orcid-ID.png", "*.bst"]'`, `--compile-method '["latexmk -pdf %DOC%"]'` — read by the same TOML parser; the whole array is quoted for the shell. Previously each flag named a file with one pattern or command per line; that file form is gone — a list too long for a command line belongs in `tex_tool.toml`, or in another file `--config FILE` names. A value that is not an array of strings (a bare file path, an array the shell split apart) is a usage error of that option.
 
+### Fixed
+
+- `submit run --config FILE`: the project's own `tex_tool.toml` is left out of the staging area and never ships, exactly as when the run reads it; previously a hold list of the replacement file could carry it into the deliverable.
+
 ## 2026-12-03
 
 ### Added

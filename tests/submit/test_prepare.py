@@ -663,6 +663,23 @@ class TestConfigurationFile:
         assert "arxiv.toml" not in files(out)
         assert "Makefile" in files(out)
 
+    def test_the_projects_own_configuration_file_never_ships_under_another_config(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        # tex_tool.toml is tool state even when --config reads another file:
+        # no hold list reaches it
+        project = make_project(tmp_path, lineno=False)
+        write_config(project, hold=["Makefile"])
+        other = project / "arxiv.toml"
+        other.write_text('[submit]\nhold = ["*"]\n', encoding="utf-8")
+        out = tmp_path / "o"
+
+        run_submit(project, out, config=str(other), verify=False)
+
+        assert CONFIG_FILENAME not in files(out)
+        assert "arxiv.toml" not in files(out)
+        assert "Makefile" in files(out)
+
     def test_unknown_key_is_an_error_naming_the_file_and_the_key(
         self, tmp_path: Path, fake_externals: FakeExternals
     ) -> None:

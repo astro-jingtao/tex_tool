@@ -51,6 +51,7 @@ from typing import Optional, TypeVar
 
 from tex_tool.submit import linenumbers
 from tex_tool.submit.config import (
+    CONFIG_FILENAME,
     SUBMIT_TABLE,
     TARGETS,
     SubmitConfig,
@@ -333,12 +334,17 @@ def _verify(
 def _excluded_paths(project: Path, output: Path, config_file: Optional[Path]) -> set[Path]:
     """Project paths the staging copy and root detection must never see.
 
-    Tool state that belongs to no submission: the configuration file,
+    Tool state that belongs to no submission: the project's configuration
+    file — whether the run reads it or the one ``--config`` names —
     version-control metadata, the default ``submit/`` output root (it may
     hold older timestamped outputs) and, when the output sits inside the
     project, the output path itself.
     """
-    excluded = {project / DEFAULT_SUBMIT_DIRNAME, project / GIT_DIRNAME}
+    excluded = {
+        project / DEFAULT_SUBMIT_DIRNAME,
+        project / GIT_DIRNAME,
+        project / CONFIG_FILENAME,
+    }
     if config_file is not None and project in config_file.parents:
         excluded.add(config_file)
     if project in output.parents:
