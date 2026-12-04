@@ -23,7 +23,7 @@ The original project is never modified — every step runs on a temp copy:
    project (through its existing ``<stem>.pdf``, which the user's own build
    must have produced — the pipeline never compiles the original), the
    staged copy, and the flattened output — with the compile method taken
-   from ``--compile-method FILE`` when given, else ``compile_method`` in the
+   from ``--compile-method`` when given, else ``compile_method`` in the
    project's ``tex_tool.toml`` when set, else the project's VSCode LaTeX
    Workshop settings when usable (default fallback: pdflatex twice).
    Original vs staged copy validates the method; staged copy vs output
@@ -56,6 +56,7 @@ from tex_tool.submit.config import (
     SubmitConfig,
     discover_config,
     load_config,
+    parse_array,
 )
 from tex_tool.submit.figs import flatten_figures
 from tex_tool.submit.macros import scan_unused, strip_unused
@@ -64,7 +65,6 @@ from tex_tool.submit.retention import (
     apply_retention,
     describe,
     inventory,
-    load_patterns,
     parse_patterns,
     plan_retention,
 )
@@ -75,7 +75,6 @@ from tex_tool.submit.verify import (
     compile_pdf,
     diff_texts,
     parse_compile_method,
-    parse_compile_method_file,
     pdf_text,
     resolve_compile_method,
 )
@@ -96,9 +95,9 @@ class SubmitOptions:
     A value given here wins over the project's configuration file for its
     own setting; ``None`` leaves the setting to the file or the default.
     ``config`` names a configuration file (``--config``) that replaces the
-    project's ``tex_tool.toml``; ``compile_method``, ``hold`` and ``ignore``
-    name files (``--compile-method``, ``--hold``, ``--ignore``) whose content
-    replaces the file's list of that kind.
+    project's ``tex_tool.toml``; ``compile_method`` holds command lines and
+    ``hold``/``ignore`` hold patterns, each as written in the array the flag
+    took (``--compile-method``, ``--hold``, ``--ignore``).
     """
 
     config: Optional[str] = None
@@ -107,9 +106,9 @@ class SubmitOptions:
     target: Optional[str] = None
     flatten_figures: Optional[bool] = None
     strip_unused_macros: Optional[bool] = None
-    compile_method: Optional[str] = None
-    hold: Optional[str] = None
-    ignore: Optional[str] = None
+    compile_method: Optional[Sequence[str]] = None
+    hold: Optional[Sequence[str]] = None
+    ignore: Optional[Sequence[str]] = None
     verify: Optional[bool] = None
     keep_pdf: Optional[bool] = None
 
@@ -463,24 +462,26 @@ def _resolve_output(
 
 
 def _patterns(
-    given: Optional[str], configured: Optional[Sequence[str]], source: Optional[Path], key: str
+    given: Optional[Sequence[str]],
+    configured: Optional[Sequence[str]],
+    source: Optional[Path],
+    key: str,
 ) -> tuple[Pattern, ...]:
-    """Patterns of the *key* list: the file the flag names, else the configuration file's."""
+    """Patterns of the *key* list: the strings the flag gave, else the configuration file's."""
     if given is not None:
-        return load_patterns(Path(given))
+        return parse_patterns("\n".join(given), f"--{key}")
     if configured is not None:
         return parse_patterns("\n".join(configured), f"{source} [{SUBMIT_TABLE}].{key}")
     return ()
 
 
 def _compile_method(
-    given: Optional[str], configured: Optional[Sequence[str]], source: Optional[Path]
+    given: Optional[Sequence[str]], configured: Optional[Sequence[str]], source: Optional[Path]
 ) -> Optional[tuple[tuple[CompileStep, ...], str]]:
     """The compile method the user wrote — its steps with the label naming their
     origin — or None when nothing was written and the project's own build is read."""
     if given is not None:
-        path = Path(given)
-        return parse_compile_method_file(path), f"--compile-method {path.name}"
+        return parse_compile_method(given, "--compile-method"), "--compile-method"
     if configured is not None:
         label = f"{source.name} [{SUBMIT_TABLE}].compile_method"
         return parse_compile_method(configured, label), label
@@ -593,22 +594,26 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> None:
     )
     parser.add_argument(
         "--compile-method",
-        metavar="FILE",
-        help="compile-method file, one command per line (replaces the configuration file's "
-        "compile_method; overrides the .vscode recipe; "
-        "placeholders %%DOC%% %%DOCFILE%% %%DIR%% %%OUTDIR%% supported)",
+        metavar="ARRAY",
+        type=parse_array,
+        help="compile method for this run: an array of command lines, one command per string, "
+        "written as the configuration file's compile_method (replaces it; overrides the "
+        ".vscode recipe; placeholders %%DOC%% %%DOCFILE%% %%DIR%% %%OUTDIR%% supported)",
     )
     parser.add_argument(
         "--hold",
-        metavar="FILE",
-        help="hold list, one pattern per line: project files that ship unconditionally "
-        "(replaces the configuration file's hold list)",
+        metavar="ARRAY",
+        type=parse_array,
+        help="hold list for this run: an array of patterns of project files that ship "
+        'unconditionally, written as the configuration file\'s hold — ["orcid-ID.png", "*.bst"] '
+        "(replaces it; quote the whole array for the shell)",
     )
     parser.add_argument(
         "--ignore",
-        metavar="FILE",
-        help="ignore list, one pattern per line: project files that never ship "
-        "(replaces the configuration file's ignore list)",
+        metavar="ARRAY",
+        type=parse_array,
+        help="ignore list for this run: an array of patterns of project files that never ship, "
+        "written as the configuration file's ignore (replaces it)",
     )
     parser.add_argument(
         "--verify",

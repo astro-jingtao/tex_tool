@@ -11,7 +11,6 @@ from tex_tool.submit.verify import (
     compile_pdf,
     diff_texts,
     parse_compile_method,
-    parse_compile_method_file,
     pdf_text,
     resolve_compile_method,
     resolve_compile_recipe,
@@ -155,48 +154,30 @@ class TestResolveCompileRecipe:
 
 
 class TestParseCompileMethod:
-    def test_parses_commands_placeholders_and_comments(self, tmp_path: Path) -> None:
-        method = tmp_path / "build.txt"
-        method.write_text(
-            "# one command per line\n"
-            "\n"
-            "latexmk -pdf -outdir=%OUTDIR% %DOC%\n"
-            'pdflatex -interaction=nonstopmode -note="two words" %DOC%.tex\n',
-            encoding="utf-8",
-        )
+    def test_parses_commands_placeholders_and_comments(self) -> None:
+        # the same strings whether the configuration file's array or the
+        # flag's holds them
+        lines = [
+            "# one command per string",
+            "",
+            "latexmk -pdf -outdir=%OUTDIR% %DOC%",
+            'pdflatex -interaction=nonstopmode -note="two words" %DOC%.tex',
+        ]
 
-        steps = parse_compile_method_file(method)
+        steps = parse_compile_method(lines, "--compile-method")
 
         assert steps == (
             CompileStep("latexmk", ("-pdf", "-outdir=.", "%DOC%")),
             CompileStep("pdflatex", ("-interaction=nonstopmode", "-note=two words", "%DOC%.tex")),
         )
 
-    def test_command_lines_come_from_a_file_or_from_the_configuration(self) -> None:
-        # the configuration file's compile_method is an array of the same lines
-        lines = ["latexmk -pdf %DOC%", "", "# a comment"]
-
-        assert parse_compile_method(lines, "tex_tool.toml [submit].compile_method") == (
-            CompileStep("latexmk", ("-pdf", "%DOC%")),
-        )
-
-    def test_missing_file_is_an_error(self, tmp_path: Path) -> None:
-        with pytest.raises(ValueError, match="not found"):
-            parse_compile_method_file(tmp_path / "absent.txt")
-
-    def test_unknown_placeholder_is_an_error(self, tmp_path: Path) -> None:
-        method = tmp_path / "build.txt"
-        method.write_text("pdflatex %DOC%\npdflatex %RELATIVE_DOC%\n", encoding="utf-8")
-
+    def test_unknown_placeholder_is_an_error(self) -> None:
         with pytest.raises(ValueError, match=r"line 2.*%RELATIVE_DOC%"):
-            parse_compile_method_file(method)
+            parse_compile_method(["pdflatex %DOC%", "pdflatex %RELATIVE_DOC%"], "--compile-method")
 
-    def test_file_without_commands_is_an_error(self, tmp_path: Path) -> None:
-        method = tmp_path / "build.txt"
-        method.write_text("# only comments\n\n", encoding="utf-8")
-
+    def test_an_array_without_commands_is_an_error(self) -> None:
         with pytest.raises(ValueError, match="contains no commands"):
-            parse_compile_method_file(method)
+            parse_compile_method(["# only comments", ""], "--compile-method")
 
     def test_an_empty_array_is_an_error_naming_its_source(self) -> None:
         with pytest.raises(
@@ -208,12 +189,12 @@ class TestParseCompileMethod:
 class TestResolveCompileMethod:
     def test_the_written_method_beats_the_vscode_recipe(self, tmp_path: Path) -> None:
         write_settings(tmp_path, LATEXMK_SETTINGS)
-        written = ((CompileStep("xelatex", ("%DOC%.tex",)),), "--compile-method mine.txt")
+        written = ((CompileStep("xelatex", ("%DOC%.tex",)),), "--compile-method")
 
         steps, description = resolve_compile_method(tmp_path, written)
 
         assert steps == (CompileStep("xelatex", ("%DOC%.tex",)),)
-        assert description == "xelatex %DOC%.tex (--compile-method mine.txt)"
+        assert description == "xelatex %DOC%.tex (--compile-method)"
 
     def test_without_a_written_method_the_vscode_recipe_applies(self, tmp_path: Path) -> None:
         write_settings(tmp_path, LATEXMK_SETTINGS)

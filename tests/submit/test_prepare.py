@@ -489,16 +489,14 @@ class TestRetention:
         run_submit(project, out, verify=False)
         assert "main.bbl" not in files(out)
 
-    def test_explicit_list_file_replaces_the_configured_one(
+    def test_explicit_hold_list_replaces_the_configured_one(
         self, tmp_path: Path, fake_externals: FakeExternals
     ) -> None:
         project = make_project(tmp_path, lineno=False)
         write_config(project, hold=["Makefile"])
-        explicit = tmp_path / "extra.txt"
-        explicit.write_text("orcid-ID.png\n", encoding="utf-8")
         out = tmp_path / "o"
 
-        run_submit(project, out, hold=str(explicit), verify=False)
+        run_submit(project, out, hold=["orcid-ID.png"], verify=False)
 
         assert "orcid-ID.png" in files(out)
         assert "Makefile" not in files(out)
@@ -534,13 +532,13 @@ class TestRetention:
         assert "Note: hold pattern matches no project file: orcid_id.png" in captured
         assert "Note: ignore pattern matches no project file: absent.cls" in captured
 
-    def test_missing_list_file_is_an_error(
+    def test_invalid_regex_given_by_hand_is_an_error_naming_the_flag(
         self, tmp_path: Path, fake_externals: FakeExternals
     ) -> None:
         project = make_project(tmp_path, lineno=False)
 
-        with pytest.raises(ValueError, match="list file not found"):
-            run_submit(project, tmp_path / "o", hold="absent.txt", verify=False)
+        with pytest.raises(ValueError, match=r"--ignore, line 1: invalid regular expression"):
+            run_submit(project, tmp_path / "o", ignore=["re:("], verify=False)
 
     def test_invalid_regex_is_an_error(self, tmp_path: Path, fake_externals: FakeExternals) -> None:
         project = make_project(tmp_path, lineno=False)
@@ -957,7 +955,7 @@ class TestVerify:
         assert files(tmp_path / "o") == ["aastex701.cls", "figs/fig1.pdf", "main.bbl", "main.tex"]
         assert {rel: (project / rel).read_bytes() for rel in artifacts} == before
 
-    def test_compile_method_file_overrides_vscode(
+    def test_compile_method_given_by_hand_overrides_vscode(
         self,
         tmp_path: Path,
         fake_externals: FakeExternals,
@@ -972,8 +970,6 @@ class TestVerify:
             '"latex-workshop.latex.recipes": [{"name": "r", "tools": ["mk"]}]}',
             encoding="utf-8",
         )
-        method = tmp_path / "mine.txt"
-        method.write_text("xelatex %DOC%.tex\n", encoding="utf-8")
         # the configuration file's method loses against the explicit flag, the .vscode recipe too
         write_config(project, compile_method=["lualatex %DOC%.tex"])
         seen_steps = []
@@ -983,11 +979,11 @@ class TestVerify:
         )
         monkeypatch.setattr("tex_tool.submit.prepare.pdf_text", lambda _pdf: "same words")
 
-        run_submit(project, tmp_path / "o", compile_method=str(method))
+        run_submit(project, tmp_path / "o", compile_method=["xelatex %DOC%.tex"])
 
         assert len(seen_steps) == 2  # staged copy + flattened output
         assert seen_steps[0][0].command == "xelatex"
-        assert "(--compile-method mine.txt)" in capsys.readouterr().out
+        assert "(--compile-method)" in capsys.readouterr().out
 
     def test_compile_method_in_the_configuration_file_is_used(
         self,
@@ -1021,13 +1017,13 @@ class TestVerify:
         assert "(tex_tool.toml [submit].compile_method)" in capsys.readouterr().out
         assert files(out) == ["aastex701.cls", "figs/fig1.pdf", "main.bbl", "main.tex"]
 
-    def test_compile_method_file_missing_fails(
+    def test_compile_method_given_by_hand_without_commands_fails(
         self, tmp_path: Path, fake_externals: FakeExternals
     ) -> None:
         project = make_project(tmp_path, lineno=False)
 
-        with pytest.raises(ValueError, match="compile-method file not found"):
-            run_submit(project, tmp_path / "o", compile_method="absent.txt")
+        with pytest.raises(ValueError, match=r"--compile-method contains no commands"):
+            run_submit(project, tmp_path / "o", compile_method=[])
 
     def test_method_fail_raises(
         self,
@@ -1095,10 +1091,7 @@ class TestSubmitCli:
 
     def test_cli_accepts_list_flags(self, tmp_path: Path, fake_externals: FakeExternals) -> None:
         project = make_project(tmp_path, lineno=False)
-        hold = tmp_path / "hold.txt"
-        hold.write_text("Makefile\n", encoding="utf-8")
-        ignore = tmp_path / "ignore.txt"
-        ignore.write_text("aastex701.cls\n", encoding="utf-8")
+        write_config(project, hold=["orcid-ID.png"])  # the flags replace the file's lists
         out = tmp_path / "o"
 
         main(
@@ -1110,21 +1103,70 @@ class TestSubmitCli:
                 str(out),
                 "--no-verify",
                 "--hold",
-                str(hold),
+                '["Makefile"]',
                 "--ignore",
-                str(ignore),
+                '["aastex701.cls"]',
             ]
         )
 
         assert files(out) == ["Makefile", "figs/fig1.pdf", "main.bbl", "main.tex"]
+
+    def test_cli_list_flags_speak_the_configuration_file_s_syntax(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        # the array is read by the configuration file's own parser: literal
+        # strings keep a backslash, comments and blank strings are skipped
+        project = make_project(tmp_path, lineno=False)
+        out = tmp_path / "o"
+
+        main(
+            [
+                "submit",
+                "run",
+                str(project),
+                "-o",
+                str(out),
+                "--no-verify",
+                "--hold",
+                "['Makefile', '# a comment', '']",
+                "--ignore",
+                "['re:^figs/']",
+            ]
+        )
+
+        assert files(out) == ["Makefile", "aastex701.cls", "main.bbl", "main.tex"]
+
+    def test_cli_empty_array_replaces_the_configured_list(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        write_config(project, hold=["Makefile"])
+        out = tmp_path / "o"
+
+        main(["submit", "run", str(project), "-o", str(out), "--no-verify", "--hold", "[]"])
+
+        assert "Makefile" not in files(out)
+
+    def test_cli_rejects_a_list_flag_that_is_not_an_array(
+        self, tmp_path: Path, fake_externals: FakeExternals, capsys: pytest.CaptureFixture
+    ) -> None:
+        # a bare file path, or an array the shell split apart, is a usage error
+        project = make_project(tmp_path, lineno=False)
+
+        with pytest.raises(SystemExit) as exc:
+            main(["submit", "run", str(project), "-o", str(tmp_path / "o"), "--hold", "hold.txt"])
+
+        assert exc.value.code == 2
+        assert "argument --hold: an array of strings as in tex_tool.toml was expected" in (
+            capsys.readouterr().err
+        )
+        assert not (tmp_path / "o").exists()
 
     def test_cli_accepts_compile_method_flag(
         self, tmp_path: Path, fake_externals: FakeExternals
     ) -> None:
         project = make_project(tmp_path, lineno=False)
         out = tmp_path / "o"
-        method = tmp_path / "m.txt"
-        method.write_text("pdflatex %DOC%.tex\n", encoding="utf-8")
 
         main(
             [
@@ -1135,7 +1177,7 @@ class TestSubmitCli:
                 str(out),
                 "--no-verify",
                 "--compile-method",
-                str(method),
+                '["pdflatex %DOC%.tex"]',
             ]
         )
 
@@ -1147,7 +1189,7 @@ class TestSubmitCli:
         # the configuration is validated as a whole before anything is written
         project = make_project(tmp_path, lineno=False)
 
-        with pytest.raises(SystemExit, match="compile-method file not found"):
+        with pytest.raises(SystemExit, match="unsupported placeholder"):
             main(
                 [
                     "submit",
@@ -1157,7 +1199,7 @@ class TestSubmitCli:
                     str(tmp_path / "o"),
                     "--no-verify",
                     "--compile-method",
-                    "absent.txt",
+                    '["pdflatex %BROKEN%.tex"]',
                 ]
             )
 

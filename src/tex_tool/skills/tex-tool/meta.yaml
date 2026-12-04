@@ -10,7 +10,7 @@ requires:
     note: ships with TeX Live; needed for `tex-tool submit` (flattens \input/\include)
   - kind: cli
     name: pdflatex
-    note: ships with any TeX distribution; the default verification compile method for `tex-tool submit` (unless --no-verify is passed; a --compile-method file, the compile_method key of tex_tool.toml, or a project VSCode recipe may drive latexmk/xelatex instead)
+    note: ships with any TeX distribution; the default verification compile method for `tex-tool submit` (unless --no-verify is passed; a --compile-method array, the compile_method key of tex_tool.toml, or a project VSCode recipe may drive latexmk/xelatex instead)
   - kind: cli
     name: pdftotext
     note: poppler utilities (scoop/brew install poppler); PDF text extraction for `tex-tool submit` verification (always pdftotext, whatever the compile method)

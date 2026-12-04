@@ -38,21 +38,21 @@ The two lists are the user's part of the rule. The **hold list** keeps files unc
 
 | List | Key in `tex_tool.toml` | Flag that replaces the list | Effect |
 | --- | --- | --- | --- |
-| Hold | `[submit]` `hold` — an array of patterns | `--hold FILE` | A matching file ships even when nothing auto-discovers it. |
-| Ignore | `[submit]` `ignore` — an array of patterns | `--ignore FILE` | A matching file never ships. |
+| Hold | `[submit]` `hold` — an array of patterns | `--hold ARRAY` | A matching file ships even when nothing auto-discovers it. |
+| Ignore | `[submit]` `ignore` — an array of patterns | `--ignore ARRAY` | A matching file never ships. |
 
-A flag naming a file replaces the configuration file's list of that kind for the run; the two are not merged. Without either, the list is empty. A list file that does not exist is an error; an empty list holds no patterns. The pattern grammar is the same in both places: one pattern per string of the array, one per line of a file.
+A flag replaces the configuration file's list of that kind for the run; the two are not merged. Without either, the list is empty; an empty array (`--ignore '[]'`) holds no patterns. The flag takes the array in the configuration file's own syntax — `--hold '["orcid-ID.png", "aasjournal.bst"]'`, the whole array quoted for the shell — and the same parser reads it. The pattern grammar is the same in both places: one pattern per string of the array.
 
 ### Pattern grammar
 
-One pattern per line. Blank lines and lines that start with `#` are skipped. A pattern is matched against the file's project-relative path with forward slashes — `Makefile`, `figures/fig1.pdf`, `to_submit/2024/main.tex`.
+One pattern per string of the array. Blank strings and strings that start with `#` are skipped. A pattern is matched against the file's project-relative path with forward slashes — `Makefile`, `figures/fig1.pdf`, `to_submit/2024/main.tex`.
 
 | Form | Written as | Matches when | Examples |
 | --- | --- | --- | --- |
 | Glob (default) | Anything without the `re:` prefix. A plain file name is a glob without wildcards. | The whole path matches the shell-style pattern. `*` and `?` also match `/`. | `Makefile` — that one file. `*.bst` — every `.bst` file, at any depth. `to_submit/*` — everything under `to_submit/`. |
 | Regular expression | `re:` followed by a Python regular expression. | The expression is found anywhere in the path; anchor it with `^` and `$` to match the whole path. | `re:^to_submit/\d{4}/` — the dated submission trees. `re:orcid` — any path containing `orcid`. |
 
-Matching is case-sensitive in both forms. An invalid regular expression is an error naming the list file — or the configuration file's list — and the line. In `tex_tool.toml`, a pattern carrying backslashes goes in a literal string — `'re:^to_submit/\d{4}/'` — because a basic string would read `\d` as an escape sequence. A pattern that matches no project file changes nothing and is reported with a note, so a mistyped name is visible.
+Matching is case-sensitive in both forms. An invalid regular expression is an error naming the list — the flag, or the configuration file and its key — and the line. A pattern carrying backslashes goes in a literal string — `'re:^to_submit/\d{4}/'` — in `tex_tool.toml` and in a flag's array alike, because a basic string would read `\d` as an escape sequence. A pattern that matches no project file changes nothing and is reported with a note, so a mistyped name is visible.
 
 ### Precedence and its one limit
 
@@ -147,4 +147,4 @@ hold = ["orcid-ID.png"]
 | `aasjournal.bst`, `refs.bib`, `Makefile` | no | nothing names them |
 | `online_figures/`, `to_submit/` | no | no figure command resolves to them |
 
-The run reports `Files kept: 6 — 2 figure(s), class aastex701.cls, bbl main.bbl, held orcid-ID.png` and lists the files that stayed behind. To keep the bibliography style as well, `aasjournal.bst` joins the `hold` array. To leave a file out that auto-discovery would keep, the `ignore` array names it — an ignored file the document does need then fails the verification compile.
+The run reports `Files kept: 6 — 2 figure(s), class aastex701.cls, bbl main.bbl, held orcid-ID.png` and lists the files that stayed behind. To keep the bibliography style as well, `aasjournal.bst` joins the `hold` array; for one run alone, the flag names both files instead of the file's list: `tex-tool submit run paper --flatten-figures --hold '["orcid-ID.png", "aasjournal.bst"]'`. To leave a file out that auto-discovery would keep, the `ignore` array names it — an ignored file the document does need then fails the verification compile.

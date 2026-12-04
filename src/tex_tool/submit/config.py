@@ -14,7 +14,7 @@
     verify = true
     keep_pdf = false
 
-Every key is optional. Every flag of ``submit run`` replaces the value of its own setting for one run — in both directions: a switch has a ``--no-`` form (``--verify``/``--no-verify``) — and ``--config FILE`` replaces the whole file. The file belongs to the tool: it is never staged and never ships with a submission.
+Every key is optional. Every flag of ``submit run`` replaces the value of its own setting for one run — in both directions: a switch has a ``--no-`` form (``--verify``/``--no-verify``), and ``--hold``/``--ignore``/``--compile-method`` take their array written as in this file (``["orcid-ID.png", "*.bst"]``) — and ``--config FILE`` replaces the whole file. The file belongs to the tool: it is never staged and never ships with a submission.
 
 Starting points ship with the package under ``templates/<name>.toml`` — one file per document class template — and ``tex-tool submit init`` copies one into a project as its ``tex_tool.toml``.
 """
@@ -104,11 +104,16 @@ def _target(source: Path, key: str, value: object) -> str:
     return name
 
 
+def _is_string_array(value: object) -> bool:
+    """Whether *value* is a TOML array whose every item is a string."""
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
 def _string_array(source: Path, key: str, value: object) -> tuple[str, ...]:
     """An array of strings, as a tuple."""
     if not isinstance(value, list):
         raise _wrong_type(source, key, "an array of strings", value)
-    if not all(isinstance(item, str) for item in value):
+    if not _is_string_array(value):
         raise ValueError(f"{source}: {SUBMIT_TABLE}.{key} must be an array of strings")
     return tuple(value)
 
@@ -156,6 +161,29 @@ def parse_config(text: str, source: Path) -> SubmitConfig:
         raise ValueError(f"{source}: unknown key {SUBMIT_TABLE}.{unknown[0]}")
     values = {key: _CHECKS[key](source, key, value) for key, value in table.items()}
     return SubmitConfig(**values)
+
+
+ARRAY_EXAMPLE = '["orcid-ID.png", "*.bst"]'
+
+
+def parse_array(text: str) -> tuple[str, ...]:
+    """The value of an array option on the command line: an array of strings
+    written as in the configuration file — ``["orcid-ID.png", "*.bst"]`` —
+    read with the configuration file's own parser.
+
+    A value that is not such an array is an ``ArgumentTypeError``, which
+    argparse reports as the error of that option.
+    """
+    try:
+        value = tomllib.loads(f"value = {text}")["value"]
+    except tomllib.TOMLDecodeError:
+        value = None
+    if not _is_string_array(value):
+        raise argparse.ArgumentTypeError(
+            f"an array of strings as in {CONFIG_FILENAME} was expected, "
+            f"e.g. {ARRAY_EXAMPLE} (quote the whole array for the shell)"
+        )
+    return tuple(value)
 
 
 def templates_dir() -> Path:

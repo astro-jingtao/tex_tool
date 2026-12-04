@@ -1,8 +1,8 @@
 """Compile a LaTeX tree and compare PDFs by extracted text.
 
 The compile method comes, by descending priority, from the method the user
-wrote — a ``--compile-method`` file, else ``compile_method`` in the project's
-``tex_tool.toml`` (both: one command per line) — the project's VSCode
+wrote — the ``--compile-method`` array, else ``compile_method`` in the
+project's ``tex_tool.toml`` (both: one command per string) — the project's VSCode
 LaTeX Workshop configuration (limited support: the first recipe — or the
 one named by ``latex-workshop.latex.recipe.default`` — translated tool by
 tool, with the placeholders ``%DOC%``/``%DOCFILE%``/``%DIR%``/``%OUTDIR%``
@@ -132,7 +132,7 @@ def resolve_compile_recipe(project_dir: Path) -> tuple[tuple[CompileStep, ...], 
 
 
 def parse_compile_method(commands: Sequence[str], source: str) -> tuple[CompileStep, ...]:
-    """Parse a compile method given as command lines: one command per line.
+    """Parse a compile method given as command lines: one command per string.
 
     Each nonblank, noncomment line is split shell-style into command and
     arguments; the placeholders of the VSCode translation apply
@@ -157,15 +157,6 @@ def parse_compile_method(commands: Sequence[str], source: str) -> tuple[CompileS
     if not steps:
         raise ValueError(f"{source} contains no commands")
     return tuple(steps)
-
-
-def parse_compile_method_file(path: Path) -> tuple[CompileStep, ...]:
-    """Parse the compile-method file *path*: one command per line."""
-    if not path.is_file():
-        raise ValueError(f"compile-method file not found: {path}")
-    return parse_compile_method(
-        path.read_text(encoding="utf-8").splitlines(), f"compile-method file {path}"
-    )
 
 
 def resolve_compile_method(

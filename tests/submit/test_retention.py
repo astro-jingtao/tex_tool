@@ -66,15 +66,15 @@ def read_project(rel: str) -> str:
 def plan(
     text: str = TEXT, bbl_required: bool = True, hold: str = "", ignore: str = ""
 ) -> RetentionPlan:
-    """Plan PROJECT with list files of the given content."""
+    """Plan PROJECT with hold and ignore lists of the given content."""
     return plan_retention(
         PROJECT,
         "main.tex",
         text,
         bbl_required,
         read_file=read_project,
-        hold=parse_patterns(hold, "hold.txt"),
-        ignore=parse_patterns(ignore, "ignore.txt"),
+        hold=parse_patterns(hold, "hold"),
+        ignore=parse_patterns(ignore, "ignore"),
     )
 
 
@@ -84,15 +84,15 @@ def origins(result: RetentionPlan) -> dict[str, str]:
 
 class TestParsePatterns:
     def test_each_line_is_a_pattern_comments_and_blanks_skip(self) -> None:
-        patterns = parse_patterns("# a comment\n\nMakefile\n  *.bst  \n", "hold.txt")
+        patterns = parse_patterns("# a comment\n\nMakefile\n  *.bst  \n", "hold")
 
         assert [pattern.text for pattern in patterns] == ["Makefile", "*.bst"]
 
     def test_only_comments_give_no_patterns(self) -> None:
-        assert parse_patterns("# nothing held\n\n", "hold.txt") == ()
+        assert parse_patterns("# nothing held\n\n", "hold") == ()
 
     def test_glob_matches_the_whole_path_and_crosses_slashes(self) -> None:
-        star, name = parse_patterns("*.pdf\nfig1.pdf\n", "hold.txt")
+        star, name = parse_patterns("*.pdf\nfig1.pdf\n", "hold")
 
         assert star.matches("figures/fig1.pdf")
         assert star.matches("fig1.pdf")
@@ -101,20 +101,20 @@ class TestParsePatterns:
         assert not name.matches("figures/fig1.pdf")
 
     def test_regex_is_searched_in_the_path(self) -> None:
-        prefix, word = parse_patterns("re:^old/\nre:orcid\n", "hold.txt")
+        prefix, word = parse_patterns("re:^old/\nre:orcid\n", "hold")
 
         assert prefix.matches("old/2023/x.pdf")
         assert not prefix.matches("to_submit/old/x.pdf")
         assert word.matches("orcid-ID.png")
 
     def test_matching_is_case_sensitive(self) -> None:
-        (pattern,) = parse_patterns("orcid-ID.png\n", "hold.txt")
+        (pattern,) = parse_patterns("orcid-ID.png\n", "hold")
 
         assert not pattern.matches("orcid-id.png")
 
     def test_invalid_regex_is_an_error_naming_the_line(self) -> None:
-        with pytest.raises(ValueError, match=r"hold.txt, line 2: invalid regular expression"):
-            parse_patterns("Makefile\nre:([\n", "hold.txt")
+        with pytest.raises(ValueError, match=r"hold, line 2: invalid regular expression"):
+            parse_patterns("Makefile\nre:([\n", "hold")
 
 
 class TestPlanRetention:
@@ -232,7 +232,7 @@ x
             self.DEPENDENCY_TEXT,
             bbl_required=False,
             read_file=lambda rel: self.DEPENDENCY_SOURCES.get(rel, ""),
-            ignore=parse_patterns(ignore, "ignore.txt"),
+            ignore=parse_patterns(ignore, "ignore"),
         )
 
     def test_classes_packages_and_inputs_are_followed_recursively(self) -> None:
@@ -348,7 +348,7 @@ class TestDescribe:
             "\\documentclass{article}\n",
             bbl_required=True,
             read_file=read_project,
-            hold=parse_patterns("nope\n", "hold.txt"),
+            hold=parse_patterns("nope\n", "hold"),
         )
 
         assert describe(result) == [

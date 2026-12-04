@@ -67,7 +67,7 @@ _INPUT_STATEMENT = re.compile(r"\\(?:input|InputIfFileExists)\s*\{([^}\\]+)\}")
 
 @dataclass(frozen=True)
 class Pattern:
-    """One line of a hold or ignore list, compiled to match project-relative paths.
+    """One pattern of a hold or ignore list, compiled to match project-relative paths.
 
     A glob matches the whole path; a regular expression (``re:`` prefix) is
     searched in it.
@@ -86,12 +86,14 @@ class Pattern:
 def parse_patterns(text: str, source: str) -> tuple[Pattern, ...]:
     """Parse a hold or ignore list: one pattern per line.
 
-    Blank lines and ``#`` lines are skipped. A line is a glob that must match
-    the whole project-relative path — a plain file name is a glob without
-    wildcards — unless it carries the ``re:`` prefix, which makes it a Python
-    regular expression searched anywhere in the path (anchor it with ``^`` and
-    ``$`` to match the whole path). An invalid regular expression is an error
-    naming the file and line; *source* names the file.
+    The lines are the strings of the list — the configuration file's array
+    or the array a flag took, joined with newlines. Blank lines and ``#``
+    lines are skipped. A line is a glob that must match the whole
+    project-relative path — a plain file name is a glob without wildcards —
+    unless it carries the ``re:`` prefix, which makes it a Python regular
+    expression searched anywhere in the path (anchor it with ``^`` and ``$``
+    to match the whole path). An invalid regular expression is an error
+    naming *source* and the line; *source* names the list.
     """
     patterns = []
     for number, line in enumerate(text.splitlines(), start=1):
@@ -111,15 +113,6 @@ def parse_patterns(text: str, source: str) -> tuple[Pattern, ...]:
             regex = re.compile(translate(stripped))
         patterns.append(Pattern(stripped, regex, whole_path=not is_regex))
     return tuple(patterns)
-
-
-def load_patterns(path: Optional[Path]) -> tuple[Pattern, ...]:
-    """Patterns of the list file *path*; no patterns when there is no file."""
-    if path is None:
-        return ()
-    if not path.is_file():
-        raise ValueError(f"list file not found: {path}")
-    return parse_patterns(path.read_text(encoding="utf-8"), path)
 
 
 @dataclass(frozen=True)
