@@ -674,6 +674,101 @@ class TestConfigurationFile:
         with pytest.raises(ValueError, match=r"tex_tool\.toml: unknown key submit\.hodl"):
             run_submit(project, tmp_path / "o", verify=False)
 
+    def test_switches_come_from_the_configuration(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        write_config(project, flatten_figures=True, strip_unused_macros=True)
+        out = tmp_path / "o"
+
+        run_submit(project, out, verify=False)
+
+        flat = (out / "main.tex").read_text(encoding="utf-8")
+        assert files(out) == ["aastex701.cls", "fig1.pdf", "main.bbl", "main.tex"]
+        assert "\\newcommand{\\unused}{X}" not in flat
+
+    def test_target_comes_from_the_configuration_and_the_flag_beats_it(
+        self, tmp_path: Path, fake_externals: FakeExternals
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        write_config(project, target="aas")  # an AAS project states its target once
+        out = tmp_path / "o"
+
+        with pytest.raises(ValueError, match="requires line numbers"):
+            run_submit(project, out, verify=False)
+
+        run_submit(project, out, target="arxiv", verify=False)
+
+        assert (out / "main.tex").is_file()
+
+    def test_verify_off_in_the_configuration_needs_no_project_pdf(
+        self,
+        tmp_path: Path,
+        fake_externals: FakeExternals,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture,
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        (project / "main.pdf").unlink()
+        write_config(project, verify=False)
+        compiled = []
+        monkeypatch.setattr(
+            "tex_tool.submit.prepare.compile_and_extract",
+            lambda *_args, **_kw: compiled.append(1) or "same words",
+        )
+        out = tmp_path / "o"
+
+        run_submit(project, out)
+
+        assert (out / "main.tex").is_file()
+        assert not compiled
+        assert "Verify" not in capsys.readouterr().out
+
+    def test_keep_pdf_comes_from_the_configuration(
+        self,
+        tmp_path: Path,
+        fake_externals: FakeExternals,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture,
+    ) -> None:
+        project = make_project(tmp_path, lineno=False)
+        write_config(project, keep_pdf=True)
+        out = tmp_path / "o"
+
+        def fake_extract(dir_path, _stem, _steps):
+            (Path(dir_path) / "main.pdf").write_bytes(b"%PDF-built")
+            return "same words"
+
+        monkeypatch.setattr("tex_tool.submit.prepare.compile_and_extract", fake_extract)
+        monkeypatch.setattr("tex_tool.submit.prepare.pdf_text", lambda _pdf: "same words")
+
+        run_submit(project, out)
+
+        assert (out / "main.pdf").read_bytes() == b"%PDF-built"
+        assert "Kept main.pdf in the output directory (keep_pdf)." in capsys.readouterr().out
+
+    def test_a_flag_beats_the_configuration_in_both_directions(
+        self,
+        tmp_path: Path,
+        fake_externals: FakeExternals,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture,
+    ) -> None:
+        # the file turns figure flattening on and verification off; the flags
+        # say the opposite for this one run
+        project = make_project(tmp_path, lineno=False)
+        write_config(project, flatten_figures=True, verify=False)
+        out = tmp_path / "o"
+        monkeypatch.setattr(
+            "tex_tool.submit.prepare.compile_and_extract", lambda *_args, **_kw: "same words"
+        )
+        monkeypatch.setattr("tex_tool.submit.prepare.pdf_text", lambda _pdf: "same words")
+
+        run_submit(project, out, flatten_figures=False, verify=True)
+
+        assert files(out) == ["aastex701.cls", "figs/fig1.pdf", "main.bbl", "main.tex"]
+        assert "Verify (processing): PASS" in capsys.readouterr().out
+
 
 class TestVerify:
     @pytest.mark.parametrize("bibliography", sorted(BIBLIOGRAPHIES))
@@ -792,7 +887,7 @@ class TestVerify:
 
         assert (out / "main.pdf").read_bytes() == b"%PDF-built"
         assert not (out / "main.aux").exists()
-        assert "Kept main.pdf in the output directory (--keep-pdf)." in capsys.readouterr().out
+        assert "Kept main.pdf in the output directory (keep_pdf)." in capsys.readouterr().out
 
     def test_keep_pdf_without_verification_builds_the_output_once(
         self,
@@ -830,7 +925,7 @@ class TestVerify:
         assert not compared
         captured = capsys.readouterr().out
         assert "Building main.pdf from the flattened copy (compile method: " in captured
-        assert "Kept main.pdf in the output directory (--keep-pdf)." in captured
+        assert "Kept main.pdf in the output directory (keep_pdf)." in captured
 
     def test_project_build_pdf_never_ships(
         self, tmp_path: Path, fake_externals: FakeExternals
@@ -1068,10 +1163,46 @@ class TestSubmitCli:
 
         assert not (tmp_path / "o").exists()
 
+    def test_cli_switch_flags_beat_the_configuration(
+        self,
+        tmp_path: Path,
+        fake_externals: FakeExternals,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture,
+    ) -> None:
+        # the file flattens, strips and skips verification; the flags undo
+        # all three for this one run
+        project = make_project(tmp_path, lineno=False)
+        write_config(project, flatten_figures=True, strip_unused_macros=True, verify=False)
+        out = tmp_path / "o"
+        monkeypatch.setattr(
+            "tex_tool.submit.prepare.compile_and_extract", lambda *_args, **_kw: "same words"
+        )
+        monkeypatch.setattr("tex_tool.submit.prepare.pdf_text", lambda _pdf: "same words")
+
+        main(
+            [
+                "submit",
+                "run",
+                str(project),
+                "-o",
+                str(out),
+                "--no-flatten-figures",
+                "--no-strip-unused-macros",
+                "--verify",
+            ]
+        )
+
+        flat = (out / "main.tex").read_text(encoding="utf-8")
+        assert (out / "figs" / "fig1.pdf").is_file()
+        assert "\\newcommand{\\unused}{X}" in flat
+        assert "Verify (processing): PASS" in capsys.readouterr().out
+
     def test_cli_accepts_keep_pdf_flag(
         self, tmp_path: Path, fake_externals: FakeExternals, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         project = make_project(tmp_path, lineno=False)
+        write_config(project, keep_pdf=False)  # the flag turns on what the file turns off
         out = tmp_path / "o"
         monkeypatch.setattr(
             "tex_tool.submit.prepare.compile_pdf",
@@ -1087,8 +1218,11 @@ class TestSubmitCli:
         with pytest.raises(SystemExit) as exc:
             main(["submit", "run", "--help"])
 
+        out = capsys.readouterr().out
         assert exc.value.code == 0
-        assert "%DOC%" in capsys.readouterr().out
+        assert "%DOC%" in out
+        assert "--no-flatten-figures" in out  # every switch has its --no- form
+        assert "--verify" in out
 
 
 def _live_tools_present() -> bool:

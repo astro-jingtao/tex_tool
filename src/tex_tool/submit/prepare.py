@@ -32,9 +32,10 @@ The original project is never modified — every step runs on a temp copy:
    output is compiled once for that purpose.
 
 The project's ``tex_tool.toml`` (``[submit]`` table — see
-``tex_tool.submit.config``) supplies the root file, the output directory,
-the compile method and the two file lists; a flag given by hand wins for
-its own setting.
+``tex_tool.submit.config``) supplies every setting — the root file, the
+output directory, the compile method, the two file lists and the switches
+(``target``, ``flatten_figures``, ``strip_unused_macros``, ``verify``,
+``keep_pdf``); a flag given by hand wins for its own setting.
 """
 
 import argparse
@@ -46,10 +47,16 @@ import shutil
 import subprocess
 import tempfile
 import time
-from typing import Optional
+from typing import Optional, TypeVar
 
 from tex_tool.submit import linenumbers
-from tex_tool.submit.config import SUBMIT_TABLE, discover_config, load_config
+from tex_tool.submit.config import (
+    SUBMIT_TABLE,
+    TARGETS,
+    SubmitConfig,
+    discover_config,
+    load_config,
+)
 from tex_tool.submit.figs import flatten_figures
 from tex_tool.submit.macros import scan_unused, strip_unused
 from tex_tool.submit.retention import (
@@ -97,17 +104,29 @@ class SubmitOptions:
     config: Optional[str] = None
     output_dir: Optional[str] = None
     main_tex: Optional[str] = None
-    target: str = DEFAULT_TARGET
-    flatten_figures: bool = False
-    strip_unused_macros: bool = False
+    target: Optional[str] = None
+    flatten_figures: Optional[bool] = None
+    strip_unused_macros: Optional[bool] = None
     compile_method: Optional[str] = None
     hold: Optional[str] = None
     ignore: Optional[str] = None
-    verify: bool = True
-    keep_pdf: bool = False
+    verify: Optional[bool] = None
+    keep_pdf: Optional[bool] = None
 
 
 DEFAULT_OPTIONS = SubmitOptions()
+
+
+@dataclass(frozen=True)
+class RunSettings:
+    """The run's switches, each resolved: what the flag gave, else what the
+    configuration file holds, else the default."""
+
+    target: str
+    flatten_figures: bool
+    strip_unused_macros: bool
+    verify: bool
+    keep_pdf: bool
 
 
 def _read_tex(path: Path) -> tuple[str, str]:
@@ -291,7 +310,7 @@ def _verify(
     output_text = compile_and_extract(out_dir, stem, steps)
     _drop_build_artifacts(out_dir, stem, keep_pdf=keep_pdf)
     if keep_pdf:
-        print(f"Kept {stem}.pdf in the output directory (--keep-pdf).")
+        print(f"Kept {stem}.pdf in the output directory (keep_pdf).")
 
     method_diff = diff_texts(original_text, stage_text)
     if method_diff is None:
@@ -356,7 +375,7 @@ def _build_pdf(
 ) -> None:
     """Compile the flattened output once, so that its PDF stays in the deliverable.
 
-    The run without verification compiles nothing on its own; ``--keep-pdf``
+    The run without verification compiles nothing on its own; ``keep_pdf``
     then means one compile of the output with the resolved compile method —
     no comparison against the project's own build.
     """
@@ -364,7 +383,7 @@ def _build_pdf(
     print(f"Building {stem}.pdf from the flattened copy (compile method: {description}) ...")
     compile_pdf(out_dir, stem, steps)
     _drop_build_artifacts(out_dir, stem, keep_pdf=True)
-    print(f"Kept {stem}.pdf in the output directory (--keep-pdf).")
+    print(f"Kept {stem}.pdf in the output directory (keep_pdf).")
 
 
 def _uses_bibtex(stage: Path, main_name: str, stem: str) -> bool:
@@ -410,13 +429,13 @@ def _select_files(
         print(line)
 
 
-def _finish_copy(clean_out: Path, main_name: str, options: SubmitOptions) -> None:
+def _finish_copy(clean_out: Path, main_name: str, settings: RunSettings) -> None:
     """Run the in-copy steps after file selection: figures, line numbers, macros."""
-    if options.flatten_figures:
+    if settings.flatten_figures:
         for line in flatten_figures(clean_out, main_name):
             print(f"Figures: {line}")
-    _check_line_targets(clean_out / main_name, options.target)
-    _report_macros(clean_out / main_name, options.strip_unused_macros)
+    _check_line_targets(clean_out / main_name, settings.target)
+    _report_macros(clean_out / main_name, settings.strip_unused_macros)
 
 
 def _place_output(clean_out: Path, output: Path, project: Path, main_name: str) -> None:
@@ -468,6 +487,30 @@ def _compile_method(
     return None
 
 
+_T = TypeVar("_T")
+
+
+def _setting(given: Optional[_T], configured: Optional[_T], default: _T) -> _T:
+    """One setting's value for the run: what the flag gave, else what the
+    configuration file holds, else the default."""
+    if given is not None:
+        return given
+    return default if configured is None else configured
+
+
+def _resolve_settings(options: SubmitOptions, config: SubmitConfig) -> RunSettings:
+    """The run's switches, each one resolved by ``_setting``."""
+    return RunSettings(
+        target=_setting(options.target, config.target, DEFAULT_TARGET),
+        flatten_figures=_setting(options.flatten_figures, config.flatten_figures, False),
+        strip_unused_macros=_setting(
+            options.strip_unused_macros, config.strip_unused_macros, False
+        ),
+        verify=_setting(options.verify, config.verify, True),
+        keep_pdf=_setting(options.keep_pdf, config.keep_pdf, False),
+    )
+
+
 def prepare_submission(project_dir: str, options: SubmitOptions = DEFAULT_OPTIONS) -> None:
     """Build the submission-ready copy of *project_dir*; see the module docstring."""
     project = Path(project_dir).resolve()
@@ -485,6 +528,7 @@ def prepare_submission(project_dir: str, options: SubmitOptions = DEFAULT_OPTION
     hold = _patterns(options.hold, config.hold, config_file, "hold")
     ignore = _patterns(options.ignore, config.ignore, config_file, "ignore")
     method = _compile_method(options.compile_method, config.compile_method, config_file)
+    settings = _resolve_settings(options, config)
 
     with tempfile.TemporaryDirectory(prefix="tex_tool-submit-") as tmpdir:
         stage = Path(tmpdir) / "project"
@@ -494,11 +538,11 @@ def prepare_submission(project_dir: str, options: SubmitOptions = DEFAULT_OPTION
         print(f"Running arxiv_latex_cleaner on a copy of {project} ...")
         clean_out = _clean_and_flatten(stage, main_name)
         _select_files(stage, clean_out, main_name, uses_bibtex, hold=hold, ignore=ignore)
-        _finish_copy(clean_out, main_name, options)
+        _finish_copy(clean_out, main_name, settings)
         _place_output(clean_out, output, project, main_name)
-        if options.verify:
-            _verify(project, stage, output, stem, method, keep_pdf=options.keep_pdf)
-        elif options.keep_pdf:
+        if settings.verify:
+            _verify(project, stage, output, stem, method, keep_pdf=settings.keep_pdf)
+        elif settings.keep_pdf:
             _build_pdf(project, output, stem, method)
 
     print(f"Submission-ready copy: {output}")
@@ -529,19 +573,23 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> None:
     )
     parser.add_argument(
         "--target",
-        choices=("arxiv", "aas"),
-        default=DEFAULT_TARGET,
-        help="submission target: arxiv forbids line numbers, aas requires them",
+        choices=TARGETS,
+        help="submission target (default: the configuration file's target, else arxiv): "
+        "arxiv forbids line numbers, aas requires them",
     )
     parser.add_argument(
         "--flatten-figures",
-        action="store_true",
-        help="move subdirectory figures to the output root and rewrite references",
+        action=argparse.BooleanOptionalAction,
+        help="move subdirectory figures to the output root and rewrite references "
+        "(--no-flatten-figures keeps their directories; "
+        "replaces the configuration file's flatten_figures)",
     )
     parser.add_argument(
         "--strip-unused-macros",
-        action="store_true",
-        help="strip the reported unused macro definitions from the flattened file",
+        action=argparse.BooleanOptionalAction,
+        help="strip the reported unused macro definitions from the flattened file "
+        "(--no-strip-unused-macros only reports them; "
+        "replaces the configuration file's strip_unused_macros)",
     )
     parser.add_argument(
         "--compile-method",
@@ -563,15 +611,18 @@ def add_subparser(subparsers: argparse._SubParsersAction) -> None:
         "(replaces the configuration file's ignore list)",
     )
     parser.add_argument(
-        "--no-verify",
-        action="store_true",
-        help="skip the compile-and-compare check of the flattened output",
+        "--verify",
+        action=argparse.BooleanOptionalAction,
+        help="compile the staged copy and the flattened output and compare their text with "
+        "the project's own PDF (--no-verify skips that check; "
+        "replaces the configuration file's verify)",
     )
     parser.add_argument(
         "--keep-pdf",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         help="keep <stem>.pdf, compiled from the flattened output, in the output directory "
-        "(under --no-verify the output is compiled once, without the comparison)",
+        "(--no-keep-pdf leaves no PDF; replaces the configuration file's keep_pdf); "
+        "without verification the output is compiled once for that purpose",
     )
     parser.set_defaults(func=run)
 
@@ -590,7 +641,7 @@ def run(args: argparse.Namespace) -> None:
             compile_method=args.compile_method,
             hold=args.hold,
             ignore=args.ignore,
-            verify=not args.no_verify,
+            verify=args.verify,
             keep_pdf=args.keep_pdf,
         ),
     )

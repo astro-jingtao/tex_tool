@@ -2,6 +2,16 @@
 
 Notable changes, newest first.
 
+## 2026-12-05
+
+### Added
+
+- Every setting of `submit run` is a key of the `[submit]` table in `tex_tool.toml`: `target` (`"arxiv"` or `"aas"`) and the switches `flatten_figures`, `strip_unused_macros`, `verify`, `keep_pdf` (booleans) join `main`, `output`, `compile_method`, `hold` and `ignore`. A flag given by hand replaces the file's value of its own setting for the run, in both directions.
+
+### Changed
+
+- The switches of `submit run` take a `--no-` form that turns off what the configuration file turns on: `--no-flatten-figures`, `--no-strip-unused-macros`, `--no-keep-pdf`, and `--verify` beside the existing `--no-verify`.
+
 ## 2026-12-03
 
 ### Added

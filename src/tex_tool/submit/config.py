@@ -8,8 +8,13 @@
     compile_method = ["pdflatex -interaction=nonstopmode %DOC%.tex"]
     hold = ["orcid-ID.png"]
     ignore = ["*.bst"]
+    target = "arxiv"  # or "aas"
+    flatten_figures = false
+    strip_unused_macros = false
+    verify = true
+    keep_pdf = false
 
-Every key is optional. A flag given by hand wins for its own setting — ``--main``, ``-o``, ``--compile-method FILE``, ``--hold FILE``, ``--ignore FILE`` — and ``--config FILE`` replaces the whole file. The file belongs to the tool: it is never staged and never ships with a submission.
+Every key is optional. Every flag of ``submit run`` replaces the value of its own setting for one run — in both directions: a switch has a ``--no-`` form (``--verify``/``--no-verify``) — and ``--config FILE`` replaces the whole file. The file belongs to the tool: it is never staged and never ships with a submission.
 
 Starting points ship with the package under ``templates/<name>.toml`` — one file per document class template — and ``tex-tool submit init`` copies one into a project as its ``tex_tool.toml``.
 """
@@ -33,8 +38,7 @@ TEMPLATES_DIRNAME = "templates"
 COMMAND = "init"
 COMMAND_HELP = "Write a template's configuration file into the project (tex_tool.toml)"
 
-_STRING_KEYS = frozenset({"main", "output"})
-_LIST_KEYS = frozenset({"compile_method", "hold", "ignore"})
+TARGETS = ("arxiv", "aas")
 
 
 @dataclass(frozen=True)
@@ -50,6 +54,11 @@ class SubmitConfig:
     compile_method: Optional[tuple[str, ...]] = None
     hold: Optional[tuple[str, ...]] = None
     ignore: Optional[tuple[str, ...]] = None
+    target: Optional[str] = None
+    flatten_figures: Optional[bool] = None
+    strip_unused_macros: Optional[bool] = None
+    verify: Optional[bool] = None
+    keep_pdf: Optional[bool] = None
 
 
 def discover_config(project: Path, explicit: Optional[str]) -> Optional[Path]:
@@ -73,6 +82,59 @@ def load_config(path: Optional[Path]) -> SubmitConfig:
     return parse_config(path.read_text(encoding="utf-8"), path)
 
 
+def _wrong_type(source: Path, key: str, expected: str, value: object) -> ValueError:
+    """The error for a value of the wrong type under ``submit.key``."""
+    return ValueError(
+        f"{source}: {SUBMIT_TABLE}.{key} must be {expected}, not {type(value).__name__}"
+    )
+
+
+def _string(source: Path, key: str, value: object) -> str:
+    """A string value, as written."""
+    if not isinstance(value, str):
+        raise _wrong_type(source, key, "a string", value)
+    return value
+
+
+def _target(source: Path, key: str, value: object) -> str:
+    """A target name among ``TARGETS``."""
+    name = _string(source, key, value)
+    if name not in TARGETS:
+        raise ValueError(f'{source}: {SUBMIT_TABLE}.{key} must be "arxiv" or "aas", not {name!r}')
+    return name
+
+
+def _string_array(source: Path, key: str, value: object) -> tuple[str, ...]:
+    """An array of strings, as a tuple."""
+    if not isinstance(value, list):
+        raise _wrong_type(source, key, "an array of strings", value)
+    if not all(isinstance(item, str) for item in value):
+        raise ValueError(f"{source}: {SUBMIT_TABLE}.{key} must be an array of strings")
+    return tuple(value)
+
+
+def _boolean(source: Path, key: str, value: object) -> bool:
+    """A boolean value, as written."""
+    if not isinstance(value, bool):
+        raise _wrong_type(source, key, "a boolean", value)
+    return value
+
+
+# The schema of the [submit] table: every key with the check its value passes.
+_CHECKS = {
+    "main": _string,
+    "output": _string,
+    "target": _target,
+    "compile_method": _string_array,
+    "hold": _string_array,
+    "ignore": _string_array,
+    "flatten_figures": _boolean,
+    "strip_unused_macros": _boolean,
+    "verify": _boolean,
+    "keep_pdf": _boolean,
+}
+
+
 def parse_config(text: str, source: Path) -> SubmitConfig:
     """Parse the configuration file *text*; the table is described in the module docstring.
 
@@ -89,19 +151,10 @@ def parse_config(text: str, source: Path) -> SubmitConfig:
             f"{source}: unknown table [{foreign[0]}]; the configuration lives in [{SUBMIT_TABLE}]"
         )
     table = document.get(SUBMIT_TABLE, {})
-    unknown = sorted(set(table) - _STRING_KEYS - _LIST_KEYS)
+    unknown = sorted(set(table) - _CHECKS.keys())
     if unknown:
         raise ValueError(f"{source}: unknown key {SUBMIT_TABLE}.{unknown[0]}")
-    values = {}
-    for key, value in table.items():
-        if key in _STRING_KEYS:
-            if not isinstance(value, str):
-                raise ValueError(
-                    f"{source}: {SUBMIT_TABLE}.{key} must be a string, not {type(value).__name__}"
-                )
-        elif not isinstance(value, list) or not all(isinstance(item, str) for item in value):
-            raise ValueError(f"{source}: {SUBMIT_TABLE}.{key} must be an array of strings")
-        values[key] = tuple(value) if isinstance(value, list) else value
+    values = {key: _CHECKS[key](source, key, value) for key, value in table.items()}
     return SubmitConfig(**values)
 
 

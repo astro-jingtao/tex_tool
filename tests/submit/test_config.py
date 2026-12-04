@@ -47,6 +47,11 @@ class TestParseConfig:
             'compile_method = ["latexmk -pdf %DOC%"]\n'
             'hold = ["orcid-ID.png", "re:^old/"]\n'
             'ignore = ["*.bst"]\n'
+            'target = "aas"\n'
+            "flatten_figures = true\n"
+            "strip_unused_macros = true\n"
+            "verify = false\n"
+            "keep_pdf = true\n"
         )
 
         config = parse_config(text, SOURCE)
@@ -57,6 +62,11 @@ class TestParseConfig:
             compile_method=("latexmk -pdf %DOC%",),
             hold=("orcid-ID.png", "re:^old/"),
             ignore=("*.bst",),
+            target="aas",
+            flatten_figures=True,
+            strip_unused_macros=True,
+            verify=False,
+            keep_pdf=True,
         )
 
     def test_no_file_content_sets_nothing(self) -> None:
@@ -79,10 +89,18 @@ class TestParseConfig:
     def test_wrong_types_are_errors(self) -> None:
         with pytest.raises(ValueError, match=r"submit\.main must be a string, not list"):
             parse_config('[submit]\nmain = ["a"]\n', SOURCE)
-        with pytest.raises(ValueError, match=r"submit\.hold must be an array of strings"):
+        with pytest.raises(ValueError, match=r"submit\.hold must be an array of strings, not str"):
             parse_config('[submit]\nhold = "orcid-ID.png"\n', SOURCE)
         with pytest.raises(ValueError, match=r"submit\.ignore must be an array of strings"):
             parse_config("[submit]\nignore = [1]\n", SOURCE)
+        with pytest.raises(ValueError, match=r"submit\.flatten_figures must be a boolean, not str"):
+            parse_config('[submit]\nflatten_figures = "yes"\n', SOURCE)
+
+    def test_target_outside_the_two_names_is_an_error(self) -> None:
+        with pytest.raises(
+            ValueError, match=r'submit\.target must be "arxiv" or "aas", not .revtex.'
+        ):
+            parse_config('[submit]\ntarget = "revtex"\n', SOURCE)
 
 
 class TestLoadConfig:

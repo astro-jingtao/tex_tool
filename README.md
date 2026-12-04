@@ -179,7 +179,7 @@ tex-tool submit run path/to/project --compile-method build.txt
 tex-tool submit run path/to/project --keep-pdf
 ```
 
-A project carries its settings in `tex_tool.toml` at its root — one `[submit]` table, every key optional; a flag given by hand wins for its own setting, `--config FILE` replaces the whole file:
+A project carries its settings in `tex_tool.toml` at its root — one `[submit]` table, every key optional, one key per flag (the switches included); a flag given by hand wins for its own setting — a switch in both directions, `--verify` against `verify = false` as well as `--no-verify` against `verify = true` — and `--config FILE` replaces the whole file:
 
 ```toml
 [submit]
@@ -188,6 +188,11 @@ output = "submit/arxiv"                                  # a relative path ancho
 compile_method = ["pdflatex -interaction=nonstopmode %DOC%.tex"]   # one command per string
 hold = ["orcid-ID.png"]                                  # project files that ship unconditionally
 ignore = ["*.bst"]                                       # project files that never ship
+target = "arxiv"                                         # "arxiv" forbids line numbers, "aas" requires them
+flatten_figures = false                                  # move subdirectory figures to the output root
+strip_unused_macros = false                              # strip the unused macro definitions the run reports
+verify = true                                            # compile-and-compare the deliverable with the project's own build
+keep_pdf = false                                         # leave the PDF compiled from the flattened output in the output directory
 ```
 
 The pipeline: `arxiv_latex_cleaner` strips comments (a `<stem>.bbl` must already exist next to the main file for `\bibliography` documents); `latexpand` inlines `\input`/`\include` into the single main `.tex`; the deliverable then keeps exactly `(auto-discovered ∪ hold) − ignore` — the flattened file, the images its figure commands resolve to, the class and package files it names (the `.cls` of `\documentclass`, the `.sty` of `\usepackage`/`\RequirePackage`; each file found is read in turn and what it names — classes, packages, `\input` files — ships too), its `.bbl`, plus the files matched by the project's hold list, minus those matched by its ignore list (the `hold` and `ignore` keys of `tex_tool.toml`, or the files `--hold`/`--ignore` name: one glob or `re:` regex per pattern, matched against project-relative paths). A project file no command names — a `Makefile`, a `.bst`, a class's conditionally loaded `orcid-ID.png` — ships only when held. `--flatten-figures` moves subdirectory figures to the root and rewrites the references; the `--target` line-number policy is checked, never edited (`arxiv` refuses active line numbers, `aas` requires them); unused macro definitions are reported and optionally stripped. Verification reads the original project's existing `<stem>.pdf` (a missing PDF is an error — compile the project first), compiles the staged copy and the flattened output with the compile method taken from `--compile-method FILE` when given, else `compile_method` in `tex_tool.toml` when set (one command per string; problems are errors, not fallbacks), else the project's VSCode LaTeX Workshop settings when usable (default: `pdflatex` twice), and compares the PDF word streams — original vs staged copy validates the method, staged copy vs output the processing; `--keep-pdf` leaves the PDF compiled from the flattened output in the output directory (under `--no-verify` it compiles the output once for that purpose). The output directory carries its own `.gitignore`. The precedence table of every setting is in [docs/submit.md](docs/submit.md#configuration-precedence).
